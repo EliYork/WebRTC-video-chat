@@ -1,5 +1,6 @@
 import '/js/shared/morph-icon-ui.js';
 import { sanitizeVoiceDiagnostic } from '/js/shared/voice-diagnostic-schema.js';
+import * as voiceDiagnosticHistory from '/js/shared/voice-diagnostic-history.js';
 
 /* eslint-disable no-console */
 console.info('[stage-layout] script boot ' + new Date().toISOString());
@@ -3562,6 +3563,8 @@ window.addEventListener('popstate', () => {
 callDiagnostics = window.VoiceCallDiagnostics.createRuntime({
     onConnectionQuality: sample => { connectionQuality.accept(sample); mediaDockAdapter?.notify(); },
     sanitize: sanitizeVoiceDiagnostic,
+    history: voiceDiagnosticHistory,
+    getSocket: ensureSocket,
     getReceiverHealth: usingPiik ? undefined : () => screenSfuRuntime.getReceiverHealth(),
     getState: () => {
         const session = voiceSessionRuntime.getSnapshot();

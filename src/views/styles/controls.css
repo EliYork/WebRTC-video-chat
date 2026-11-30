@@ -63,16 +63,19 @@
 }
 
 .media-dock-timer {
-    display: inline-flex;
+    display: grid;
+    grid-template-columns: 32px 7ch;
     align-items: center;
     gap: 5px;
-    color: #37a86c;
+    color: var(--voice-speaking);
     font-size: 12px;
     font-weight: 800;
+    font-variant-numeric: tabular-nums;
 }
 
-.media-dock-timer i {
-    font-size: 10px;
+#callDuration {
+    text-align: end;
+    white-space: nowrap;
 }
 
 #buttons .call-signal { display: grid; place-items: center; width: 32px; min-height: 28px; flex: 0 0 auto; color: #92949b; cursor: default; user-select: none; }
@@ -131,18 +134,16 @@
 }
 @media (hover: none) {
     .media-dock-header { --call-signal-line-height: 1.2rem; }
-    .call-signal-slot {
-        display: flex;
-        align-items: center;
+    #main[data-voice-state='joined'] #buttons .media-dock-header {
+        position: relative;
+        padding-block-end: var(--call-signal-line-height);
     }
-    #main[data-voice-state='joined'] .call-signal-slot {
-        min-block-size: calc(2 * var(--call-signal-line-height));
-    }
+    #main[data-voice-state='joined'] .call-signal-slot { position: static; }
     #main[data-voice-state='joined'] .call-signal-detail:not([hidden]) {
-        display: grid;
-        position: static;
-        grid-template-columns: auto auto;
-        grid-template-rows: repeat(2, var(--call-signal-line-height));
+        display: flex;
+        right: 0;
+        bottom: 0;
+        max-width: 100%;
         line-height: var(--call-signal-line-height);
         gap: 0 8px;
         padding: 0;
@@ -152,20 +153,10 @@
         color: var(--text);
     }
     .call-signal-detail::after { content: none; }
-    .call-signal-detail > span:not([hidden]) { justify-content: start; gap: 4px; }
-    .call-signal-detail > [data-call-mic-row] { grid-row: 2; grid-column: 1 / -1; }
-}
-@media (hover: none) and (max-width: 360px) {
-    #main[data-voice-state='joined'] .stage-dock .media-dock-header {
-        position: relative;
-        padding-bottom: var(--call-signal-line-height);
-    }
-    #main[data-voice-state='joined'] .stage-dock .call-signal-slot { position: static; min-block-size: 0; }
-    #main[data-voice-state='joined'] .stage-dock .call-signal-detail:not([hidden]) {
-        display: flex;
-        position: absolute;
-        right: 0;
-        bottom: 0;
+    .call-signal-detail > span:not([hidden]) {
+        justify-content: start;
+        gap: 4px;
+        white-space: nowrap;
     }
 }
 @media (prefers-reduced-motion: no-preference) { .mic-level-fill { transition: y 50ms linear, height 50ms linear; } }
@@ -336,13 +327,13 @@
 }
 
 #buttons button.is-off {
-    border-color: rgba(191, 82, 96, 0.2);
-    background-color: #fff6f9;
-    color: #a8657c;
+    border-color: var(--line);
+    background-color: var(--panel-warm);
+    color: var(--muted);
 }
 
-#buttons button.is-off::after {
-    content: none;
+#buttons :is(#toggleAudio, #toggleVideo, #toggleOutput).is-off:not(:disabled) > :is(svg, i) {
+    color: var(--danger);
 }
 
 #buttons button:hover,

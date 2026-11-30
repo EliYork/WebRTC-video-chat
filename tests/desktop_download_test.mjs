@@ -23,10 +23,15 @@ test('browser download follows the published feed, stays same-origin and ignores
     assert.equal(result.location,'/downloads/windows/EliYork-Voice-Setup-0.1.4-x64.exe');
     assert.equal(result['Cache-Control'],'no-store');
     assert.equal(request('version: 0.1.5\npath: EliYork-Voice-Setup-0.1.5-x64.exe\n').location,'/downloads/windows/EliYork-Voice-Setup-0.1.5-x64.exe');
+    const installer = '晓语音-Setup-0.1.12-x64.exe';
+    const renamed = request(`version: 0.1.12\npath: ${installer}\n`);
+    assert.equal(renamed.status, 302);
+    assert.equal(renamed.location, `/downloads/windows/${encodeURIComponent(installer)}`);
 });
 test('unpublished or malformed feed cannot redirect to foreign or arbitrary files', () => {
     for(const feed of ['', 'version: 0.1.4\npath: https://example.com/installer.exe\n',
-        'version: 0.1.4\npath: ../../.env\n', 'version: 0.1.4\npath: EliYork-Voice-Setup-0.1.3-x64.exe\n']) {
+        'version: 0.1.4\npath: ../../.env\n', 'version: 0.1.4\npath: EliYork-Voice-Setup-0.1.3-x64.exe\n',
+        'version: 0.1.12\npath: 晓语音-Setup-0.1.11-x64.exe\n']) {
         assert.equal(request(feed).status,503);
     }
     assert.equal(request('version: 0.1.4\npath: EliYork-Voice-Setup-0.1.4-x64.exe\n',false).status,503);

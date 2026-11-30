@@ -108,7 +108,7 @@
         dialog.append(header, toolbar, notice, list, raw);
         if (copySession || clearLogs) dialog.append(feedback);
         if (clearLogs) {
-            const clear = node('button', '清除历史通话'); clear.type = 'button';
+            const clear = node('button', '清除本机历史通话'); clear.type = 'button';
             const confirm = node('button', '确认清除'); confirm.type = 'button'; confirm.hidden = true;
             const cancel = node('button', '取消'); cancel.type = 'button'; cancel.hidden = true;
             const showConfirmation = (pending) => { clear.hidden = pending; confirm.hidden = cancel.hidden = !pending; };
@@ -118,7 +118,7 @@
                 clearLogs();
                 showConfirmation(false);
                 clear.focus();
-                feedback.textContent = '历史通话已清除';
+                feedback.textContent = '本机历史通话已清除';
             });
             dialog.append(clear, confirm, cancel);
         }

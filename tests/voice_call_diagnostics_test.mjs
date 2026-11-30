@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 import { sanitizeVoiceDiagnostic } from '../src/views/js/shared/voice-diagnostic-schema.js';
+import { retainDiagnosticSamples, summarizeDiagnosticSample } from '../src/views/js/shared/voice-diagnostic-history.js';
 import { createVoiceDiagnosticsRelay } from '../src/utils/VoiceDiagnosticsRelay.js';
 /* eslint-disable no-await-in-loop -- Exercise sequential samples and call lifecycles. */
 
@@ -79,6 +80,59 @@ test('live microphone bitrate uses the exact send interval and excludes shared s
         assert.equal(quality.micKbps, undefined);
     } finally {
         f.runtime.destroy();
+    }
+});
+
+test('archives local send errors separately from RTCP loss and receiver packet counts across ICE changes', async () => {
+    let tick = 1, pairId = 'pair-1', feedbackTime = 1000, thrownAway = 0;
+    const pc = { connectionState: 'connected', getStats: async () => {
+        const timestamp = tick * 1000;
+        const rows = [
+            { id: 'transport', type: 'transport', selectedCandidatePairId: pairId },
+            { id: pairId, type: 'candidate-pair', state: 'succeeded', timestamp, localCandidateId: 'local-private',
+                remoteCandidateId: 'remote-private', currentRoundTripTime: .05, packetsDiscardedOnSend: thrownAway },
+            { id: 'other', type: 'candidate-pair', state: 'succeeded', selected: true, timestamp,
+                packetsDiscardedOnSend: 1000 * tick },
+            { id: 'local-private', type: 'local-candidate', candidateType: 'host', address: 'private-address' },
+            { id: 'remote-private', type: 'remote-candidate', candidateType: 'srflx', protocol: 'udp' },
+            { id: 'pipe', type: 'outbound-rtp', kind: 'audio', timestamp, remoteId: 'feedback',
+                packetsSent: 100 * tick, totalPacketSendDelay: tick * .1 },
+            { id: 'feedback', type: 'remote-inbound-rtp', kind: 'audio', timestamp: feedbackTime, fractionLost: .08 },
+            { id: 'input', type: 'inbound-rtp', kind: 'audio', timestamp, packetsReceived: tick * 92, packetsLost: tick * 8 },
+        ];
+        return new Map(rows.map(row => [row.id, row]));
+    } };
+    const { runtime } = fixture({ connections: [pc] });
+    try {
+        const baseline = (await runtime.sample()).连接[0];
+        assert.equal(baseline.ICE测量[0].区间本机发包错误丢弃, null);
+        tick++; feedbackTime += 1000; thrownAway = 6;
+        const snapshot = await runtime.sample();
+        const connection = summarizeDiagnosticSample(snapshot).连接[0];
+        const [send, receive] = connection.音频流;
+        assert.equal(connection.ICE测量.length, 1);
+        assert.deepEqual(connection.ICE测量[0], { 本机ICE类型: 'host', 对端ICE类型: 'srflx',
+            传输协议: 'udp', 采样间隔_ms: 1000, 往返延迟_ms: 50, 区间本机发包错误丢弃: 6 });
+        assert.equal(send.区间发包, 100);
+        assert.equal(send.每包发送等待_ms, 1);
+        assert.equal(send['对端报告丢包率_%'], 8);
+        assert.equal(send['区间丢包率_%'], undefined);
+        assert.equal(receive.区间收包, 92);
+        assert.equal(receive.区间丢包, 8);
+        assert.equal(receive['区间丢包率_%'], 8);
+        assert.doesNotMatch(JSON.stringify(snapshot), /private|packet[s]?DiscardedOnSend|pair-1/);
+        const keySample = { ...summarizeDiagnosticSample(snapshot), 采样时间: '2026-11-30T12:00:01.000Z' };
+        const normal = [0, 2, 3, 4, 5, 6].map(second => ({
+            采样时间: new Date(Date.UTC(2026, 10, 30, 12, 0, second)).toISOString(),
+            连接: [{ ICE测量: [{ 区间本机发包错误丢弃: 0 }], 音频流: [{ '区间丢包率_%': 9 }] }],
+        }));
+        assert.ok(retainDiagnosticSamples([...normal, keySample]).includes(keySample));
+        tick++; pairId = 'pair-2'; thrownAway = 100;
+        const switched = (await runtime.sample()).连接[0];
+        assert.equal(switched.ICE测量[0].区间本机发包错误丢弃, null);
+        assert.equal(switched.音频流[0]['对端报告丢包率_%'], null);
+    } finally {
+        runtime.destroy();
     }
 });
 

@@ -33,7 +33,7 @@ const sweepRates = rateArgument
     : [0.5, 1, 2, 3, 6, 10, 15];
 assert.ok(sweepRates.every(rate => Number.isFinite(rate) && rate > 0 && rate <= 15), 'invalid bitrate sweep rates');
 const work = mkdtempSync(join(tmpdir(), 'piik-platform-'));
-const artifacts = resolve('integrations/piik/artifacts');
+const artifacts = resolve(process.env.PIIK_TEST_ARTIFACTS || 'integrations/piik/artifacts');
 mkdirSync(artifacts, { recursive: true });
 const piik = await startPiikLocal();
 const reservation = createServer();
@@ -54,6 +54,7 @@ const app = spawn(process.execPath, [resolve('src/server.js')], {
         PIIK_ENABLED: 'true',
         PIIK_INTERNAL_URL: piik.baseURL,
         CHAT_HISTORY_FILE: join(work, 'history.json'),
+        VOICE_DIAGNOSTICS_HISTORY_FILE: join(work, 'diagnostics-history.json'),
         ENV: 'production',
     },
 });
@@ -308,8 +309,10 @@ const probe = `(() => {
     window.__mediaStats=async()=>{const result=[];for(const pc of __pcs){if(pc.connectionState!=='connected')continue;const stats=await pc.getStats();for(const r of stats.values()){if(r.type==='inbound-rtp'||r.type==='outbound-rtp')result.push({id:r.id,timestamp:r.timestamp,type:r.type,kind:r.kind,framesDecoded:r.framesDecoded,framesEncoded:r.framesEncoded,frameWidth:r.frameWidth,frameHeight:r.frameHeight,totalEncodeTime:r.totalEncodeTime,sourceFps:stats.get(r.mediaSourceId)?.framesPerSecond,qualityLimitationReason:r.qualityLimitationReason,bytesReceived:r.bytesReceived,bytesSent:r.bytesSent,codec:stats.get(r.codecId)?.mimeType});}}return result;};
 })()`;
 async function open(room = 'lobby', { desktop = false } = {}) {
+    const { browserContextId } = await send('Target.createBrowserContext', { disposeOnDetach: true });
     const { targetId } = await send('Target.createTarget', {
         url: 'about:blank',
+        browserContextId,
     });
     const { sessionId: s } = await send('Target.attachToTarget', {
         targetId,
@@ -691,23 +694,31 @@ try {
                 ),
             'existing chat during Piik sharing'
         );
-        await delay(2500);
+        await send('Page.bringToFront', {}, b);
+        await wait(() => evaluate(b, `(() => {
+            const sessions = JSON.parse(localStorage.getItem('voice-call-diagnostics-v1') || '[]');
+            return sessions.at(-1)?.历史采样.some(sample => sample.共享?.some(share =>
+                share.连接?.some(link => link.视频流?.some(video => video.区间收包 > 0 && Number.isFinite(video.区间丢包)))));
+        })()`), 'a complete Piik RTP observation window');
         await click(b, '.workspace-call-tools-toggle');
         assert.equal(await evaluate(b, `document.querySelector('#call-tools').matches(':popover-open')`), true);
         await click(b, '[data-copy-call-diagnostics]');
         assert.equal(await evaluate(b, `document.querySelector('#call-tools').matches(':popover-open')`), false);
         await wait(() => evaluate(b, '!!window.__diagnosticsCopy'), 'paired diagnostic export');
-        await wait(() => evaluate(b, `document.querySelector('#callDiagnosticsFeedback').textContent==='诊断已复制'`), 'copy feedback remains visible with the menu closed');
-        const diagnostics = (await evaluate(b, 'JSON.parse(window.__diagnosticsCopy)')).本机;
+        await wait(() => evaluate(b, `/^已复制.*通话诊断$/.test(document.querySelector('#callDiagnosticsFeedback').textContent)`), 'copy feedback remains visible with the menu closed');
+        const callLog = (await evaluate(b, 'JSON.parse(window.__diagnosticsCopy)')).通话记录[0];
+        assert.equal(callLog.来源, '服务器');
+        const diagnostics = callLog.本机;
         assert.equal(diagnostics.网页版本, JSON.parse(readFileSync('package.json', 'utf8')).version);
         assert.equal(diagnostics.客户端类型, '浏览器');
-        const routeLog = diagnostics.当前会话.精简时间线;
-        assert.ok(routeLog.some(row => row.类型 === '共享路径事件' && row.来源 === 'Piik' && row.event));
-        assert.ok(routeLog.some(row => row.类型 === '观看路径切换' && row.路径 === 'Piik P2P'));
+        const routeLog = diagnostics.事件;
+        assert.ok(routeLog.some(row => row.类型 === '观看路径切换' && row.路径 === 'Piik P2P'),
+            JSON.stringify(routeLog.filter(row => row.类型.startsWith('共享') || row.类型 === '观看路径切换')));
         assert.equal(diagnostics.SFU接收健康, undefined);
-        assert.ok(diagnostics.当前状态.共享.some(s => s.连接.some(c =>
-            c.统计来源 === 'Piik WebRTC stats' && c.视频流.some(v => v.编码 === `video/${webCodec}` && v.实际帧率 > 0))),
-            'real Piik receive statistics reach the original call diagnostic export');
+        assert.ok(diagnostics.采样.some(sample => sample.共享?.some(s => s.连接?.some(c =>
+            c.统计来源 === 'Piik WebRTC stats' && c.视频流?.some(v => v.编码 === `video/${webCodec}` &&
+                v.实际帧率 > 0 && v.区间收包 > 0 && Number.isFinite(v.区间丢包))))),
+            'real Piik receive statistics reach the archived call diagnostic export');
         const first = await evaluate(b, '__mediaStats()');
         assert.ok(
             first.some(
@@ -835,12 +846,11 @@ try {
         await click(a, '.workspace-call-tools-toggle');
         await click(a, '[data-copy-call-diagnostics]');
         await wait(() => evaluate(a, '!!window.__diagnosticsCopy'), 'diagnostic export after leaving');
-        const afterLeave = await evaluate(a, 'JSON.parse(window.__diagnosticsCopy)');
-        assert.equal(afterLeave.本机.当前会话, null);
-        assert.equal(afterLeave.本机.最近会话.结束原因, 'media-dock-hangup');
-        assert.ok(afterLeave.对端.some(row => row.状态 === '近期缓存（本机已离开）' && row.数据.当前状态), JSON.stringify({
-            reason: afterLeave.未响应原因, states: afterLeave.对端.map(row => row.状态),
-        }));
+        const afterLeave = (await evaluate(a, 'JSON.parse(window.__diagnosticsCopy)')).通话记录[0];
+        assert.equal(afterLeave.来源, '服务器');
+        assert.equal(afterLeave.状态, '已离开');
+        assert.ok(afterLeave.结束时间);
+        assert.ok(afterLeave.对端.some(row => row.采样.length), 'peer history is available after leaving');
         assert.deepEqual(errors, []);
         const report = {
             status: 'passed',
@@ -858,7 +868,7 @@ try {
                 'separate screen audio sender accepts the 256 kbps ceiling',
                 'source picker cancellation and replacement failure retain live video; success retires old capture without republishing',
                 'copy feedback remains visible after the tools menu closes',
-                'Piik route events survive the diagnostic export and a departed publisher can read the preceding peer checkpoint',
+                'Piik route events and paired samples remain available after leaving',
                 'viewer automatically resumes after its media signaling session closes',
                 'viewer automatically recovers an ended video track without leaving voice',
                 'pending capture stop discards late stream without leaving voice',

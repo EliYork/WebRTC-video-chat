@@ -197,7 +197,8 @@ def prepare(directory, archive_path, expected):
         node_env = {**os.environ, **app_environment(saved_app(directory, 'voice-room')),
                     'PORT': node_url.rsplit(':', 1)[1], 'HOST': '127.0.0.1', 'USE_HTTPS': 'false',
                     'PIIK_ENABLED': 'true', 'PIIK_INTERNAL_URL': go_url,
-                    'VOICE_BUILD_ID': manifest['revision'], 'CHAT_HISTORY_FILE': str(directory / 'candidate-chat.json')}
+                    'VOICE_BUILD_ID': manifest['revision'], 'CHAT_HISTORY_FILE': str(directory / 'candidate-chat.json'),
+                    'VOICE_DIAGNOSTICS_HISTORY_FILE': str(directory / 'candidate-voice-diagnostics.json')}
         node_log = open(directory / 'candidate-node.log', 'w')
         logs.append(node_log)
         node = subprocess.Popen(['node', str(stage / 'src/server.js')], cwd=stage, env=node_env, stdout=node_log, stderr=subprocess.STDOUT)

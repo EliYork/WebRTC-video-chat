@@ -1,6 +1,10 @@
 /* All dimensions are CSS pixels. Device pixel ratio never selects a layout. */
 .stage-layout, .stage-layout *, .workspace-topbar * { box-sizing: border-box; }
-:root { --workspace-bar-height: 48px; }
+:root {
+    --workspace-bar-height: 48px;
+    --workspace-action-height: 32px;
+    --workspace-action-width: 104px;
+}
 .workspace-topbar { top: 0; left: 0; right: 0; height: calc(var(--workspace-bar-height) + env(safe-area-inset-top)); min-height: 0; padding: env(safe-area-inset-top) max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left)); background: var(--panel); border-bottom: 1px solid var(--line-soft); pointer-events: auto; }
 .workspace-brand { gap: 8px; font-size: 13px; }
 .workspace-mark { width: 24px; height: 24px; }
@@ -22,10 +26,13 @@
 .video-tile .player-orientation-hint { position: absolute; bottom: max(18px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 25; width: max-content; max-width: calc(100% - 32px); padding: 8px 12px; border-radius: 10px; background: #241d26d9; color: #fff; text-align: center; font-size: 13px; line-height: 1.5; pointer-events: none; }
 @media (orientation: landscape) { .video-tile .player-orientation-hint { display: none; } }
 @media (prefers-reduced-motion: reduce) { .stage-layout .video-tile.is-immersive-player .tile-header { transition: none; } }
-.workspace-actions button { min-width: 32px; min-height: 32px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 12px; cursor: pointer; }
+.workspace-actions button,
+.workspace-actions > .workspace-download { min-width: var(--workspace-action-height); min-height: var(--workspace-action-height); padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 12px; cursor: pointer; }
+.workspace-actions > :is(.workspace-call-tools-toggle, .workspace-download),
+.workspace-navigation > button { inline-size: var(--workspace-action-width); }
+.workspace-actions > :is(.workspace-call-tools-toggle, .workspace-download) { flex: 0 0 auto; white-space: nowrap; }
 #stageStageToggle { display: none; }
 html[data-desktop-call-tools] .workspace-call-tools-toggle { display: none; }
-.workspace-actions .workspace-call-tools-toggle { white-space: nowrap; }
 .call-log-actions {
     position: fixed;
     inset: calc(var(--workspace-bar-height) + env(safe-area-inset-top) + 8px) max(12px, env(safe-area-inset-right)) auto auto;
@@ -42,16 +49,19 @@ html[data-desktop-call-tools] .workspace-call-tools-toggle { display: none; }
 .call-log-actions button { text-align: left; min-height: 36px; }
 .call-log-actions button:is(:hover, :focus-visible) { background: var(--accent-soft); }
 html[data-desktop-call-tools] .call-log-actions { right: calc(100% - env(titlebar-area-width, 100%) + 46px); }
-html[data-desktop-chrome] .workspace-actions .workspace-navigation > button { height: 28px; min-height: 0; padding: 3px 8px; font-size: 12px; box-shadow: none; }
+html[data-desktop-chrome] .workspace-actions .workspace-navigation > button { inline-size: auto; height: 28px; min-height: 0; padding: 3px 8px; font-size: 12px; box-shadow: none; }
 @media (pointer: coarse) {
-    :root { --workspace-bar-height: 56px; }
-    .workspace-actions button { min-height: 44px; min-width: 44px; }
+    :root { --workspace-bar-height: 56px; --workspace-action-height: 44px; }
 }
-.workspace-download { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--accent-strong); font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap; }
-.workspace-download:hover { background: #fff2f7; border-color: #d88ba9; }
-.workspace-download:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+.workspace-download { display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; }
+.workspace-actions > :is(.workspace-call-tools-toggle, .workspace-download):hover { background: var(--accent-soft); }
+.workspace-actions > :is(.workspace-call-tools-toggle, .workspace-download):focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
 html[data-desktop-chrome] .workspace-download { display: none; }
-@media (max-width: 480px) { .workspace-download { padding: 6px 10px; } .workspace-download span { display: none; } }
+@media (max-width: 480px) {
+    :root { --workspace-action-width: 64px; }
+    .workspace-actions > :is(.workspace-call-tools-toggle, .workspace-download) { padding-inline: 6px; }
+    .workspace-download span { display: none; }
+}
 #stageChannelsToggle { display: none; }
 #main.stage-layout {
     --nav-width: clamp(280px, 18vw, 300px);
@@ -123,7 +133,7 @@ html[data-desktop-chrome] .workspace-download { display: none; }
     color: var(--text);
     box-shadow: none;
 }
-.stage-dock #buttons .media-dock-control-group > button:is([aria-pressed='true'], [aria-expanded='true']) { background: var(--accent-soft); color: var(--accent-strong); }
+.stage-dock #buttons .media-dock-control-group > button:is([aria-pressed='true'], [aria-expanded='true']) { background: var(--accent-soft); }
 .stage-dock #buttons .media-dock-control-group > button.is-off { background: var(--panel-warm); color: var(--muted); }
 .stage-dock #buttons .media-dock-control-group > button:hover { border-color: var(--line); background: var(--accent-soft); }
 .stage-dock #buttons .media-dock-action-button span { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
@@ -218,14 +228,14 @@ html[data-desktop-chrome] .workspace-download { display: none; }
 /* Phones use one primary view, including landscape. Hidden views keep their
    real players and drafts; no second Dock or media component is created. */
 @media (max-width: 640px), (max-width: 1000px) and (max-height: 550px) {
-    :root { --workspace-bar-height: 56px; }
+    :root { --workspace-bar-height: 56px; --workspace-action-height: 44px; }
     html:has(#main.stage-layout), body:has(#main.stage-layout) { overflow: hidden; overscroll-behavior: none; }
     .stage-layout button, .workspace-topbar button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
     .workspace-topbar { padding-left: max(8px, env(safe-area-inset-left)); padding-right: max(8px, env(safe-area-inset-right)); }
     .workspace-brand { display: none; }
     .workspace-actions { width: 100%; gap: 8px; }
     .workspace-navigation { flex: 1; padding: 2px; gap: 2px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); }
-    .workspace-navigation > button { flex: 1; min-width: 0; min-height: 44px; padding: 6px; border: 0; border-radius: 9px; background: transparent; font-size: 14px; }
+    .workspace-navigation > button { flex: 1; inline-size: auto; min-width: 0; min-height: var(--workspace-action-height); padding: 6px; border: 0; border-radius: 9px; background: transparent; font-size: 14px; }
     #stageChannelsToggle, #stageStageToggle { display: block; }
     .workspace-navigation > button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 650; }
     #main.stage-layout,

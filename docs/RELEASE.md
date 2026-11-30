@@ -344,6 +344,8 @@ npm run test:stage-browser
 3. 将现有服务器 `.env` 安全配置到新目录，不能用 `.env.example` 覆盖。若 `USE_HTTPS=true`，还要保留 `cert/selfsigned.key`、`cert/selfsigned.crt`，或成对配置 `TLS_KEY_FILE`、`TLS_CERT_FILE` 指向现有证书；相对路径以项目根目录为基准。证书异常会阻止启动，不会降级 HTTP。不要擅自改变现有 TLS/反向代理方式。
    同机反向代理可以使用 `HOST=127.0.0.1`。局域网设备直连时，将 `HOST` 设为服务器的局域网 IP，或用 `HOST=0.0.0.0` 监听所有 IPv4 网卡，并从其他设备通过服务器的局域网 IP 访问。浏览器的麦克风、摄像头和屏幕共享需要安全上下文，局域网客户端应使用受信任的 HTTPS 地址。
 4. 聊天历史默认在运行目录的 `data/chat-history.json`。建议通过服务器 `.env` 的 `CHAT_HISTORY_FILE` 指向固定的绝对路径，使新旧版本使用同一份历史。如果暂时仍用各版本内的 `data/`，必须停旧服务后再复制最终数据，回滚时也需保留新产生的记录。日志为运行目录的 `logs/node.log`，旧日志保留在旧目录。
+
+   通话诊断默认存于 `data/voice-diagnostics-history.json`。使用 `VOICE_DIAGNOSTICS_HISTORY_FILE` 指向可写、非公开的固定路径，可跨版本保留记录。服务端最多保留 48 个浏览器或客户端的最近两份记录，最后更新 24 小时后清理。同一个浏览器配置可在离房或刷新后复制记录，清除站点数据会重置访问密钥。
 5. 在新目录执行 `npm ci --omit=dev`，使用与现有服务一致的 Node 版本。失败则停止发布，不切换。不要上传本机 Windows 的 `node_modules`。
 6. 在维护窗口停止旧进程，把宝塔 Node 项目的运行目录改为新版本目录，保持原端口与环境配置，启动命令使用 `npm start`（入口 `src/server.js`）。同一端口不要同时启动新旧进程。
 7. 检查启动日志、页面，以及本机和公网的 `/readyz`：应返回 HTTP 200，JSON 的 `ok`、`mediaReady` 均为 `true`。`/healthz` 是存活检查，媒体不可用时仍返回 200；不能替代就绪检查。`scripts/deploy-baota.sh` 会等待本机页面及媒体就绪，再检查公网页面和就绪响应；失败进入既有回滚流程，只有全部通过才保存 PM2 配置。显式关闭 SFU 的 P2P 模式可以就绪，配置错误或已启用的 worker 启动失败则返回 503。

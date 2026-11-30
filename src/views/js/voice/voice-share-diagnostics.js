@@ -94,6 +94,8 @@
                     : null,
             ...(sending
                 ? {
+                      区间发包: delta(report, previous, 'packetsSent'),
+                      区间重传包: delta(report, previous, 'retransmittedPacketsSent'),
                       区间编码帧率: rate('framesEncoded'),
                       区间发送帧率: rate('framesSent'),
                       编码目标码率_Mbps:
@@ -111,6 +113,8 @@
                       ),
                   }
                 : {
+                      区间收包: received,
+                      区间丢包: lost,
                       区间完整接收帧率: rate('framesReceived'),
                       区间解码帧率: rate('framesDecoded'),
                       区间卡顿次数: delta(report, previous, 'freezeCount'),

@@ -151,13 +151,6 @@
     font-weight: 700;
 }
 
-.tree-channel.is-voice-target:not(.is-voice) .tree-channel-name::after {
-    margin-left: 4px;
-    color: var(--accent-strong);
-    content: '待加入';
-    font-size: 11px;
-}
-
 .tree-channel-name {
     display: flex;
     min-width: 0;

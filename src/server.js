@@ -33,6 +33,7 @@ import {
     switchViewChatRoom,
 } from './utils/ViewChatRoomLifecycle.js';
 import { createVoiceCallSignaling } from './utils/VoiceCallSignaling.js';
+import { createVoiceDiagnosticsHistory } from './utils/VoiceDiagnosticsHistory.js';
 import { createVoiceDiagnosticsRelay } from './utils/VoiceDiagnosticsRelay.js';
 import { readScreenSfuConfig } from './utils/ScreenSfuBudget.js';
 import { createScreenSfuService } from './utils/ScreenSfuService.js';
@@ -173,9 +174,14 @@ try {
     Log.error(`[sfu] invalid bandwidth/configuration; using P2P until reviewed: ${error.message}`);
     screenSfuConfig = readScreenSfuConfig({ SFU_ENABLED: 'false' });
 }
+const voiceDiagnosticsHistory = createVoiceDiagnosticsHistory({
+    filePath: process.env.VOICE_DIAGNOSTICS_HISTORY_FILE || join(__dirname, '..', 'data', 'voice-diagnostics-history.json'),
+    logger: Log,
+});
 const voiceDiagnostics = createVoiceDiagnosticsRelay({
     io,
     getVoiceOwner: (socket) => voiceCallSignaling.getVoiceOwner(socket),
+    history: voiceDiagnosticsHistory,
 });
 const screenSfu = createScreenSfuService({
     config: screenSfuConfig,
@@ -412,7 +418,11 @@ const handleVoiceJoin = async (payload, socket) => {
 
     if (result.ok) {
         voiceDiagnostics.forgetDeparture(socket);
-        if (previousOwner && (previousOwner.peerId !== socket.data.voicePeerId || previousOwner.voiceSessionGeneration !== result.voiceSessionGeneration)) { screenSfu.cleanupSocket(socket); piikMedia?.cleanupSocket(socket); }
+        if (previousOwner && (previousOwner.peerId !== socket.data.voicePeerId || previousOwner.voiceSessionGeneration !== result.voiceSessionGeneration)) {
+            voiceDiagnosticsHistory.leave(socket, '会话切换');
+            screenSfu.cleanupSocket(socket);
+            piikMedia?.cleanupSocket(socket);
+        }
         Log.info(
             `[joinVoice] socket=${socket.id} peerId=${socket.data.voicePeerId} roomId=${socket.data.voiceRoomId}`
         );
@@ -429,6 +439,7 @@ const handleVoiceJoin = async (payload, socket) => {
  */
 const handleDisconnectingVoice = (socket) => {
     presenceUpdateLimiter.clear(socket);
+    voiceDiagnosticsHistory.leave(socket, '连接断开');
     voiceDiagnostics.forgetDeparture(socket);
     piikMedia?.cleanupSocket(socket);
     screenSfu.cleanupSocket(socket);
@@ -437,6 +448,7 @@ const handleDisconnectingVoice = (socket) => {
 
 const handleVoicePeerLeft = (socket) => {
     presenceUpdateLimiter.clear(socket);
+    voiceDiagnosticsHistory.leave(socket, '已离开');
     voiceDiagnostics.rememberDeparture(socket);
     piikMedia?.cleanupSocket(socket);
     screenSfu.cleanupSocket(socket);
@@ -753,6 +765,9 @@ io.on('connection', (socket) => {
         if (typeof acknowledge !== 'function' || !Number.isSafeInteger(generation) || generation < 1) return;
         acknowledge(voiceDiagnostics.collectRecent(socket, generation));
     });
+    socket.on('voice:diagnostics:history', (key, acknowledge) => {
+        if (typeof acknowledge === 'function') acknowledge(voiceDiagnosticsHistory.collect(socket, key));
+    });
     socket.on('chat:join', (payload) => {
         void handleChatJoin(payload || {}, socket).catch((error) => {
             Log.warn(`[chat:join] socket=${socket.id} error=${error.message}`);
@@ -794,8 +809,9 @@ const shutdown = async () => {
     try {
         io.close();
         screenSfu.close();
-        const [saved] = await Promise.all([chatHistoryStore.close(), piikMedia?.close()]);
+        const [saved, diagnosticsSaved] = await Promise.all([chatHistoryStore.close(), voiceDiagnosticsHistory.close(), piikMedia?.close()]);
         if (!saved) Log.warn('[chat-history] final save failed during shutdown');
+        if (!diagnosticsSaved) Log.warn('[voice-diagnostics] final save failed during shutdown');
         process.exitCode = saved ? 0 : 1;
     } catch (error) {
         Log.error(`[shutdown] ${error.message}`);

@@ -22,7 +22,8 @@ const useSfu = process.env.STAGE_TEST_SFU === 'true';
 const sfuReservation = createServer(); sfuReservation.listen(0, '127.0.0.1'); await once(sfuReservation, 'listening');
 const sfuPort = sfuReservation.address().port; await new Promise((done) => sfuReservation.close(done));
 const app = spawn(process.execPath, [resolve('src/server.js')], { cwd: work, windowsHide: true,
-    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), USE_HTTPS: 'false', SCREEN_MEDIA_PROVIDER: 'legacy', SFU_ENABLED: String(useSfu), SFU_ANNOUNCED_ADDRESS:'127.0.0.1', SFU_LISTEN_IP:'127.0.0.1', SFU_PORT:String(sfuPort), ENV: 'production', CHAT_HISTORY_FILE: join(work, 'history.json') }, stdio: 'pipe' });
+    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), USE_HTTPS: 'false', SCREEN_MEDIA_PROVIDER: 'legacy', SFU_ENABLED: String(useSfu), SFU_ANNOUNCED_ADDRESS:'127.0.0.1', SFU_LISTEN_IP:'127.0.0.1', SFU_PORT:String(sfuPort), ENV: 'production', CHAT_HISTORY_FILE: join(work, 'history.json'),
+        VOICE_DIAGNOSTICS_HISTORY_FILE: join(work, 'diagnostics-history.json') }, stdio: 'pipe' });
 let appLog = ''; app.stdout.on('data', (value) => { appLog += value; }); app.stderr.on('data', (value) => { appLog += value; });
 let browser; let ws; let counter = 0;
 const pending = new Map(); const errors = []; const requests = []; const warnings = [];
@@ -69,7 +70,8 @@ const probe = `(() => {
     localStorage.setItem('voicePageLayout:v4:lobby', JSON.stringify({ items: [{ id: 'page-chatPanel', visible: false, grid: {x:999,y:999,w:0,h:0} }] }));
 })();`;
 const open = async ({ width = 1920, height = 1080, mobile = false } = {}) => {
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    const { browserContextId } = await send('Target.createBrowserContext', { disposeOnDetach: true });
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Page.enable', {}, sessionId); await send('Runtime.enable', {}, sessionId); await send('Network.enable', {}, sessionId);
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }, sessionId);
@@ -257,9 +259,19 @@ try {
     assert.equal(await evaluate(a, `document.querySelector('.workspace-actions > .workspace-download').pathname`), '/download/windows');
     assert.equal(await evaluate(a, `document.querySelector('#stageMoreToggle, #workspace-tools') === null`), true);
     assert.equal(await evaluate(a, `document.querySelector('#chatInput').value`), 'mobile unsent draft');
+    const topbarSizes = `[...document.querySelectorAll('.workspace-navigation > button, .workspace-call-tools-toggle, .workspace-download')]
+        .map(node => node.getBoundingClientRect()).filter(box => box.width).map(box => [box.width, box.height])`;
+    const phoneButtons = await evaluate(a, topbarSizes);
+    assert.ok(phoneButtons.every(([, height]) => height === 44), 'phone topbar actions share the touch height');
+    assert.deepEqual(phoneButtons.at(-1), phoneButtons.at(-2), 'phone download and call logs match sizes');
+    assert.equal(await evaluate(a, `[...document.querySelectorAll('.tree-channel.is-voice-target .tree-channel-name')]
+        .some(node => getComputedStyle(node, '::after').content.includes('待加入'))`), false);
     await send('Emulation.setDeviceMetricsOverride', { width:1920,height:1080,deviceScaleFactor:1,mobile:false }, a);
     await send('Emulation.setTouchEmulationEnabled', { enabled:false }, a);
     await delay(100);
+    const desktopButtons = await evaluate(a, topbarSizes);
+    assert.ok(desktopButtons.length >= 3 && desktopButtons.every(([width, height]) =>
+        width === desktopButtons[0][0] && height === desktopButtons[0][1]), 'desktop topbar actions match sizes');
     await screenshot(a, 'not-joined');
     await send('Emulation.setDeviceMetricsOverride', { width:390,height:844,deviceScaleFactor:1,mobile:true }, a);
     await send('Emulation.setTouchEmulationEnabled', { enabled:true }, a);
@@ -289,7 +301,9 @@ try {
     const measuredLayout = session => evaluate(session, `(() => {
         const dock = document.querySelector('.stage-dock').getBoundingClientRect();
         const members = document.querySelector('.stage-members').getBoundingClientRect();
-        return { dockTop: dock.top, dockHeight: dock.height, membersHeight: members.height };
+        const timer = document.querySelector('#callDuration').getBoundingClientRect();
+        const signal = document.querySelector('#callSignal').getBoundingClientRect();
+        return { dockTop: dock.top, dockHeight: dock.height, membersHeight: members.height, timerX: timer.x, signalX: signal.x };
     })()`);
     const beforeFirstStats = [];
     for (const [width, height] of touchViewports) {
@@ -297,6 +311,7 @@ try {
         beforeFirstStats.push(await measuredLayout(a));
     }
     const b = await open();
+    await evaluate(b, `(() => {const select=document.querySelector('[data-audio-noise-mode]'); select.value='browser'; select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
     await wait(() => evaluate(b, `document.querySelector('#main').dataset.channelOccupancy === 'occupied' && document.querySelector('#stageWelcomeTitle').textContent.includes('1 位')`), 'occupied channel guide');
     await click(b, '#stageJoinVoice');
     await wait(() => evaluate(a, `document.querySelectorAll('#member-cards > *').length === 2`), 'second participant');
@@ -308,7 +323,7 @@ try {
     })`), 'latency, packet loss and microphone rate on the mobile dock', 20000);
     for (const [index, [width, height]] of touchViewports.entries()) {
         await setTouchViewport(a, width, height);
-        assert.deepEqual(await measuredLayout(a), beforeFirstStats[index], `first stats preserve dock and stage height at ${width}×${height}`);
+        assert.deepEqual(await measuredLayout(a), beforeFirstStats[index], `first stats preserve dock, stage and timer alignment at ${width}×${height}`);
         const nickname = await evaluate(a, `(() => {
             const input = document.querySelector('#localUserName');
             const timer = document.querySelector('.media-dock-timer');
@@ -448,11 +463,39 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width:1920,height:1080,deviceScaleFactor:1,mobile:false }, b);
     await send('Emulation.setTouchEmulationEnabled', { enabled:false }, b);
     await viewportReady(b,1920,1080);
+    const timerPositions = `(() => {
+        const timer = document.querySelector('#callDuration');
+        const signal = document.querySelector('#callSignal');
+        const previous = timer.textContent;
+        const positions = ['00:00', '59:59', '100:00'].map(value => {
+            timer.textContent = value;
+            return [timer.getBoundingClientRect().x, signal.getBoundingClientRect().x];
+        });
+        timer.textContent = previous;
+        return positions;
+    })()`;
+    const desktopPositions = await evaluate(b, timerPositions);
+    assert.ok(desktopPositions.every(([timer, signal]) => timer === desktopPositions[0][0] && signal === desktopPositions[0][1]),
+        'call duration and signal keep their positions as the duration grows');
+    const micUsesDanger = `getComputedStyle(document.querySelector('#toggleAudio .morph-icon')).color === getComputedStyle(document.querySelector('#destroyPeer')).backgroundColor`;
+    assert.equal(await evaluate(b, micUsesDanger), false, 'the enabled microphone uses its normal icon color');
     await click(b, '#toggleAudio');
     await wait(() => evaluate(b, `document.querySelector('#toggleAudio').dataset.morphIcon==='mic-off' && Number(document.querySelector('#toggleAudio').dataset.micLevel)===0`), 'muted microphone icon has no volume fill');
+    assert.equal(await evaluate(b, micUsesDanger), true, 'mute changes the microphone icon to red');
     await wait(() => evaluate(b, `!document.querySelector('.local-user-card.is-speaking, .channel-member.is-local.is-speaking, #local-video.is-speaking')`), 'muting clears the local speaking outlines');
     await click(b, '#toggleAudio');
     await wait(() => evaluate(b, `Number(document.querySelector('#toggleAudio').dataset.micLevel)>0`), 'unmuting resumes measured mic fill');
+    await send('Emulation.setDeviceMetricsOverride', { width:1280,height:800,deviceScaleFactor:1,mobile:false }, b);
+    await viewportReady(b,1280,800);
+    await screenshot(b, 'dock-topbar-desktop-1280');
+    await setTouchViewport(b, 375, 812);
+    const phonePositions = await evaluate(b, timerPositions);
+    assert.ok(phonePositions.every(([timer, signal]) => timer === phonePositions[0][0] && signal === phonePositions[0][1]),
+        'phone duration and signal keep their positions as the duration grows');
+    await screenshot(b, 'dock-topbar-mobile-375');
+    await send('Emulation.setDeviceMetricsOverride', { width:1920,height:1080,deviceScaleFactor:1,mobile:false }, b);
+    await send('Emulation.setTouchEmulationEnabled', { enabled:false }, b);
+    await viewportReady(b,1920,1080);
     await wait(() => evaluate(b, `document.querySelector('#member-cards > :not(#local-video) video')?.videoWidth > 0 && document.querySelector('#member-cards > :not(#local-video) video').srcObject.getAudioTracks().length === 1`), 'remote camera and voice reception');
     await evaluate(b, `window.__cameraTile = document.querySelector('#member-cards > :not(#local-video)'); window.__cameraPlayer = __cameraTile.querySelector('video'); window.__cameraMic = __cameraPlayer.srcObject.getAudioTracks()[0];`);
     // Exercise the compact mobile sender UI; no physical device or camera is used.
@@ -795,8 +838,12 @@ try {
     await click(a, '[data-copy-call-diagnostics]');
     await wait(() => evaluate(a, `Boolean(window.__copiedDiagnostics)`), 'diagnostics after peer departure');
     const diagnostics = await evaluate(a, `window.__copiedDiagnostics`);
-    assert.ok(diagnostics.对端.some(row=>/缓存.*已离开/.test(row.状态) && row.数据?.当前状态), 'departed peer checkpoint is included');
-    assert.equal(diagnostics.本机.当前会话.当前状态, undefined, 'current state is not duplicated');
+    assert.equal(diagnostics.诊断格式, 6);
+    const [call] = diagnostics.通话记录;
+    assert.equal(call.来源, '服务器');
+    assert.ok(call.对端.some(row => row.采样.length && row.事件.some(event => event.类型 === '通话结束')),
+        'departed peer history is included');
+    assert.equal(call.本机.当前状态, undefined, 'current state is not duplicated');
     assert.deepEqual(errors, [], 'no unhandled browser runtime errors');
     assert.deepEqual(requests, [], 'no failed runtime resources');
     const report = { status:'passed', browser: (await send('Browser.getVersion')).product, syntheticMediaOnly:true, serverForwardingEnabled:useSfu,
@@ -805,7 +852,7 @@ try {
         routeChecks:useSfu ? ['automatic SFU','manual P2P','manual SFU','per-sharer preference retention'] : ['P2P','manual P2P','per-sharer preference retention'],
         tests:['empty and occupied channel guides','central join action','voice join','camera off clears remote player and preserves voice','camera restart renders fresh frames','chat after camera restart','camera off preserves active screen share','screen end with camera off clears video','two voice peers','synthetic share','responsive geometry in both modes','1/2/3/4/8/12 member grid fixtures','bounded dock icons and member actions','closing chat expands central stage','chat draft','no layout renegotiation/capture','two shares','focus retention/fallback','manual route retention','preview hide retains capture','last share end','member departure'],
         mobilePolishChecks:['pause and resume original player','immersive auto-hide and touch reveal','fullscreen exit restores stage','native fullscreen with controlled landscape lock and unlock','rejected orientation lock preserves fullscreen and shows bounded hint','manual landscape hides hint and exit removes it','close request dismisses settings','actual decode and playback statistics','unread badge and read acknowledgement','share end notice','no extra media capture or negotiation'],
-        diagnosticChecks:['compact export','checkpoint survives peer departure'], runtimeErrors:errors.length, failedResources:requests.length };
+        diagnosticChecks:['compact export','history survives peer departure'], runtimeErrors:errors.length, failedResources:requests.length };
     report.sessionButtonContrast = { stageJoin: stageJoinContrast.ratio, dockJoin: dockJoinContrast.ratio, dockLeave: dockLeaveContrast.ratio };
     report.liveIndicatorChecks = ['actual WebRTC stats render latency, loss and mic send rate', 'read-only details fit on hover at 1920, 900 and 800 CSS pixels', 'mobile measured stats preserve the dock and member stage height', 'solo calls show no empty rows', 'fake microphone RMS fills the real SVG icon', 'mute clears fill and unmute resumes live measurement'];
     report.dockJoinLayout = pendingDock;

@@ -4,10 +4,13 @@
     const valid = value => Number.isFinite(value) && value >= 0;
     const worst = values => values.filter(valid).length ? Math.max(...values.filter(valid)) : null;
     const audio = row => (row.kind || row.mediaType) === 'audio';
-    const readConnection = (reports, previous = new Map(), pc = {}) => {
+    const selectedPairs = (reports) => {
         const transports = reports.filter(row => row.type === 'transport' && row.selectedCandidatePairId);
-        const pairs = reports.filter(row => row.type === 'candidate-pair' && row.state === 'succeeded' &&
+        return reports.filter(row => row.type === 'candidate-pair' && row.state === 'succeeded' &&
             (transports.length ? transports.some(transport => transport.selectedCandidatePairId === row.id) : row.selected === true));
+    };
+    const readConnection = (reports, previous = new Map(), pc = {}) => {
+        const pairs = selectedPairs(reports);
         const inbound = reports.filter(row => audio(row) && ['inbound-rtp', 'remote-inbound-rtp'].includes(row.type));
         const loss = inbound.map(row => {
             const before = previous.get(row.id);
@@ -76,5 +79,5 @@
             },
         };
     };
-    global.VoiceConnectionQuality = { readConnection, grade, createRuntime };
+    global.VoiceConnectionQuality = { selectedPairs, readConnection, grade, createRuntime };
 })(window);

@@ -702,10 +702,11 @@ else {
                         const value = await readSmokeClipboard();
                         if (value !== marker) {
                             const data = JSON.parse(value);
+                            const localProfile = data.通话记录?.[0]?.本机 || data;
                             result.diagnosticsCopied = data.诊断格式 >= 4;
                             result.diagnosticVersions = {
-                                web: data.网页版本,
-                                desktop: data.客户端版本,
+                                web: localProfile.网页版本,
+                                desktop: localProfile.客户端版本,
                                 schema: data.诊断格式,
                             };
                             break;

@@ -36,6 +36,7 @@ const node = spawn(process.execPath, [resolve('src/server.js')], {
         PIIK_ENABLED: 'true',
         PIIK_INTERNAL_URL: piik.baseURL,
         CHAT_HISTORY_FILE: join(work, 'chat-history.json'),
+        VOICE_DIAGNOSTICS_HISTORY_FILE: join(work, 'diagnostics-history.json'),
     },
 });
 let output = '';
@@ -104,7 +105,7 @@ try {
     assert.equal(data.callDiagnosticsInSettings, true);
     assert.equal(data.diagnosticVersions.web, JSON.parse(readFileSync('package.json', 'utf8')).version);
     assert.equal(data.diagnosticVersions.desktop, JSON.parse(readFileSync('desktop/windows/package.json', 'utf8')).version);
-    assert.equal(data.diagnosticVersions.schema, 5);
+    assert.equal(data.diagnosticVersions.schema, 6);
     assert.equal(data.clipboardReadDenied, true);
     assert.equal(data.updaterLoaded, true);
     assert.equal(data.qualityLabelFits, true);

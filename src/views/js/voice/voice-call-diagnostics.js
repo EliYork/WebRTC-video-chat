@@ -1,6 +1,7 @@
 (function exposeCallDiagnostics(global) {
     'use strict';
     const STORAGE_KEY = 'voice-call-diagnostics-v1';
+    const HISTORY_KEY = 'voice-diagnostic-history-key-v1';
     const limits = { sessions: 5, events: 200, samples: 24 };
     const copyLimits = { events: 40, samples: 10 };
     const peerCopyLimits = { events: 12, samples: 4 };
@@ -79,7 +80,25 @@
         const bytes = report[key] - previous[key];
         return Number.isFinite(interval) && interval > 0 && bytes >= 0 ? bytes * 8 / interval : null;
     };
-    const audioSummary = (reports, report, previous) => {
+    const iceSummary = (pair, previous, reports) => {
+        const window = pair.timestamp - previous?.timestamp;
+        const delta = (key) => window > 0 && Number.isFinite(previous[key]) && Number.isFinite(pair[key]) &&
+            pair[key] >= previous[key] ? pair[key] - previous[key] : null;
+        const local = reports.find(row => row.id === pair.localCandidateId);
+        const remote = reports.find(row => row.id === pair.remoteCandidateId);
+        const protocol = remote?.protocol || local?.protocol;
+        const type = (row) => ['host', 'srflx', 'prflx', 'relay'].includes(row?.candidateType) ? row.candidateType : null;
+        return {
+            传输协议: ['udp', 'tcp'].includes(protocol) ? protocol : null,
+            本机ICE类型: type(local),
+            对端ICE类型: type(remote),
+            采样间隔_ms: window > 0 ? finite(window) : null,
+            往返延迟_ms: Number.isFinite(pair.currentRoundTripTime) ? finite(pair.currentRoundTripTime * 1000) : null,
+            本端连接估计可用上行_Mbps: Number.isFinite(pair.availableOutgoingBitrate) ? finite(pair.availableOutgoingBitrate / 1e6) : null,
+            区间本机发包错误丢弃: delta('packetsDiscardedOnSend'),
+        };
+    };
+    const audioSummary = (reports, report, previous, remoteBaseline) => {
         const sending = report.type === 'outbound-rtp';
         const seconds = previous && report.timestamp > previous.timestamp ? (report.timestamp - previous.timestamp) / 1000 : 0;
         const delta = (key) => seconds && Number.isFinite(report[key]) && Number.isFinite(previous[key]) &&
@@ -92,13 +111,23 @@
         const energy = source && previous?.source && source.totalAudioEnergy - previous.source.totalAudioEnergy;
         const count = delta('totalSamplesReceived');
         const bitrate = audioBitrateKbps(report, previous);
+        const received = delta('packetsReceived');
+        const lost = delta('packetsLost');
+        const freshRemote = remote && remoteBaseline?.id === remote.id && remote.timestamp > remoteBaseline.timestamp;
         return {
             方向: sending ? '发送' : '接收',
             编码: /^audio\/(opus|PCMU|PCMA|G722)$/i.test(codec?.mimeType || '') ? codec.mimeType : null,
             采样间隔_ms: seconds ? finite(seconds * 1000) : null,
             码率_Mbps: bitrate === null ? null : finite(bitrate / 1000),
             累计丢包: finite(sending ? remote?.packetsLost : report.packetsLost),
-            '区间丢包率_%': delta('packetsReceived') !== null && delta('packetsLost') !== null && delta('packetsReceived') + delta('packetsLost') > 0 ? finite(delta('packetsLost') * 100 / (delta('packetsReceived') + delta('packetsLost'))) : null,
+            '区间丢包率_%': received !== null && lost !== null && received + lost > 0 ? finite(lost * 100 / (received + lost)) : null,
+            ...(sending ? {
+                区间发包: delta('packetsSent'),
+                每包发送等待_ms: avg('totalPacketSendDelay', 'packetsSent', 1000),
+                '对端报告丢包率_%': freshRemote && Number.isFinite(remote.fractionLost) && remote.fractionLost >= 0 && remote.fractionLost <= 1
+                    ? finite(remote.fractionLost * 100) : null,
+                对端报告间隔_ms: freshRemote ? finite(remote.timestamp - remoteBaseline.timestamp) : null,
+            } : { 区间收包: received, 区间丢包: lost }),
             抖动_ms: finite((sending ? remote?.jitter : report.jitter) * 1000),
             音量: finite(source?.audioLevel),
             能量均方根: duration > 0 && energy >= 0 ? Math.round(Math.sqrt(energy / duration) * 1000000) / 1000000 : null,
@@ -124,7 +153,7 @@
             WebAudio输出切换支持: typeof global.AudioContext?.prototype.setSinkId === 'function',
         };
     };
-    const createRuntime = ({ getState, getConnections, getSources, getAudioRole, getReceiverHealth, onConnectionQuality, sanitize, storage } = {}) => {
+    const createRuntime = ({ getState, getConnections, getSources, getAudioRole, getReceiverHealth, onConnectionQuality, sanitize, history, getSocket, storage } = {}) => {
         let sessions = [];
         let current;
         let socket;
@@ -178,6 +207,14 @@
                 session.结束原因 = '页面关闭或中断（结束时间为最后记录）';
             }
         } catch { storageState = '不可用'; }
+        let historyKey;
+        if (history && global.crypto?.getRandomValues) {
+            try { historyKey = storage?.getItem(HISTORY_KEY); } catch { /* Private browser storage may be unavailable. */ }
+            if (!/^[a-f0-9]{64}$/.test(historyKey || '')) {
+                historyKey = Array.from(global.crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+                try { storage?.setItem(HISTORY_KEY, historyKey); } catch { /* History stays accessible for this page. */ }
+            }
+        }
         const persist = () => {
             saveTimer = null;
             try {
@@ -204,7 +241,9 @@
             if (current.事件.length > limits.events) { current.事件.shift(); current.截断 = true; }
             saveSoon();
             notifyLogs();
-            if (['共享路径事件', 'SFU接收回退诊断', 'SFU接收异常诊断', '通话结束'].includes(type)) checkpoint(true);
+            if (historyKey ? history.isDiagnosticHistoryEvent(type, content) :
+                ['共享路径事件', 'SFU接收回退诊断', 'SFU接收异常诊断', '通话结束'].includes(type))
+                checkpoint(true, type === '通话结束');
         };
         const beginShare = (tile, isLocal) => {
             if (!current || !tile) return;
@@ -284,7 +323,11 @@
                 const local = sanitize(getState());
                 const sources = getSources?.() || [];
                 const shares = await Promise.race([
-                    Promise.all(sources.slice(0, 8).map((source) => global.VoiceShareDiagnostics?.sync(source, { force: true }))), cancelled,
+                    Promise.all(sources.slice(0, 8).map(async (source) => {
+                        const snapshot = await global.VoiceShareDiagnostics?.sync(source, { force: true });
+                        const ordinal = shareStates.get(source.tile)?.ordinal;
+                        return snapshot && ordinal ? { ...snapshot, 视频序号: ordinal } : snapshot;
+                    })), cancelled,
                 ]);
                 if (!isCurrent()) return null;
                 const seen = new Set();
@@ -312,10 +355,14 @@
                         const next = new Map();
                         const quality = onConnectionQuality && pc.screenRoute !== 'SFU'
                             ? global.VoiceConnectionQuality.readConnection(reports, previous, pc) : null;
+                        const ice = (global.VoiceConnectionQuality?.selectedPairs?.(reports) || []).slice(0, 2).map(pair => {
+                            next.set(pair.id, pair);
+                            return iceSummary(pair, previous.get(pair.id), reports);
+                        });
                         reports.filter(row => row.type === 'remote-inbound-rtp').forEach(row => next.set(row.id, { ...row }));
                         const rows = reports.filter((row) => ['outbound-rtp', 'inbound-rtp'].includes(row.type) && (row.kind === 'audio' || row.mediaType === 'audio') && !row.isRemote);
                         const audio = rows.map((row) => {
-                            const result = audioSummary(reports, row, previous.get(row.id));
+                            const result = audioSummary(reports, row, previous.get(row.id), previous.get(row.remoteId));
                             result.角色 = getAudioRole?.(pc, row, reports) || '语音或共享音频（浏览器未区分）';
                             if (quality && row.type === 'outbound-rtp' && result.角色 === '麦克风') {
                                 const bitrate = audioBitrateKbps(row, previous.get(row.id));
@@ -327,7 +374,8 @@
                         sampleBaselines.set(pc, next);
                         return { quality, 序号: index + 1, 参与者序号: entry.ordinal || null, 连接用途: entry.purpose || null,
                             路径: pc.screenRoute === 'SFU' ? 'SFU' : 'P2P', 实际传输路径: global.VoiceScreenCodecs?.describePath?.(pc, reports),
-                            连接状态: pc.connectionState || null, ICE状态: pc.iceConnectionState || null, 音频流: audio };
+                            连接状态: pc.connectionState || null, ICE状态: pc.iceConnectionState || null,
+                            ...(ice.length ? { ICE测量: ice } : {}), 音频流: audio };
                     } catch { return { quality: pc.screenRoute !== 'SFU' ? { state: pc.connectionState || 'unknown' } : null, 序号: index + 1, 状态: '统计读取失败或超时' }; }
                     finally { global.clearTimeout(timeout); timeouts.delete(timeout); }
                 }));
@@ -409,7 +457,8 @@
             shareOrdinal = 0;
             lastObserved = null;
             lastCheckpoint = 0;
-            current = { 开始时间: new Date().toISOString(), 结束时间: null, 事件总数: 0, 采样总数: 0, 事件: [], 历史采样: [], 截断: false };
+            current = { ...versionInfo(), 开始时间: new Date().toISOString(), 结束时间: null,
+                事件总数: 0, 采样总数: 0, 事件: [], 历史采样: [], 截断: false };
             sessions.push(current);
             sessions = sessions.slice(-limits.sessions);
             record('通话开始', {});
@@ -441,30 +490,36 @@
         };
         // Save a bounded, sanitized checkpoint while both parties are present.
         // It survives a peer leaving before somebody clicks Copy diagnostics.
-        const checkpoint = (critical = false) => {
-            if (!current?.当前状态 || !socket?.connected || (!critical && Date.now() - lastCheckpoint < 10000)) return;
+        const checkpoint = (critical = false, final = false) => {
+            const now = Date.now();
+            const interval = historyKey ? (critical ? 500 : 4900) : (critical ? 0 : 10000);
+            if (!current?.当前状态 || !socket?.connected || (!final && now - lastCheckpoint < interval)) return;
             const generation = getState()?.会话?.generation;
             if (!generation) return;
             try {
-                const health = receiverHealth();
+                const health = historyKey ? undefined : receiverHealth();
+                const events = historyKey
+                    ? history.retainDiagnosticEvents(current.事件.filter(event => history.isDiagnosticHistoryEvent(event.类型, event.内容)))
+                    : current.事件.slice(-6).map((event) => ({
+                        ...pick(event, ['时间', '相对开始_ms', '类型']),
+                        内容: eventSummary(event.内容),
+                    }));
                 const value = {
                     ...versionInfo(),
                     ...(health ? { SFU接收健康: health } : {}),
                     当前状态: current.当前状态,
                     当前会话: {
                         ...pick(current, ['开始时间', '结束时间', '最后异常', '事件总数', '采样总数']),
-                        事件: current.事件.slice(-6).map((event) => ({
-                            ...pick(event, ['时间', '相对开始_ms', '类型']),
-                            内容: eventSummary(event.内容),
-                        })),
+                        事件: events,
                         历史采样: [],
                         记录截断: current.截断,
                         脱敏截断: current.脱敏截断,
-                        复制截断: current.事件.length > 6 || current.历史采样.length > 0,
+                        复制截断: current.事件.length > events.length || current.历史采样.length > 0,
                     },
                 };
-                socket.emit('voice:diagnostics:checkpoint', { voiceSessionGeneration: generation, critical, report: sanitize(value) });
-                lastCheckpoint = Date.now();
+                socket.emit('voice:diagnostics:checkpoint', { voiceSessionGeneration: generation, critical, final,
+                    ...(historyKey ? { historyKey, sentAt: now } : {}), report: sanitize(value) });
+                lastCheckpoint = now;
             } catch { /* Diagnostic delivery must never interrupt a call. */ }
         };
         const handleRequest = async (payload, ack) => {
@@ -503,6 +558,48 @@
                 }) : [],
                 未响应原因: remote?.ok ? null : remote?.reason || 'collection-failed', 未收集人数: remote?.omitted || 0 };
         };
+        const localHistory = (session) => {
+            const events = history.retainDiagnosticEvents(session.事件.map(history.summarizeDiagnosticEvent));
+            const shares = history.recentDiagnosticShares(events);
+            return {
+                开始时间: session.开始时间,
+                ...(session.结束时间 ? { 结束时间: session.结束时间 } : {}),
+                状态: session.结束时间 ? '已结束' : '进行中',
+                来源: '本机',
+                本机: {
+                    ...history.summarizeDiagnosticProfile(session),
+                    共享记录: shares,
+                    采样: history.retainDiagnosticSamples(session.历史采样.map(history.summarizeDiagnosticSample), shares),
+                    事件: events,
+                },
+            };
+        };
+        const collectHistory = async (sessionStart) => {
+            const selected = sessionStart ? sessions.find(session => session.开始时间 === sessionStart) : null;
+            if (sessionStart && !selected) throw new Error('session-changed');
+            if (current && (!selected || selected === current)) {
+                await sample();
+                checkpoint(true);
+            }
+            const remote = await new Promise(resolve => {
+                if (!historyKey || global.navigator?.onLine === false) return resolve(null);
+                const connection = socket || getSocket?.();
+                if (!connection) return resolve(null);
+                connection.timeout(2500).emit('voice:diagnostics:history', historyKey, (error, result) =>
+                    resolve(!error && result?.ok ? result : null));
+            });
+            const local = selected ? [selected] : sessions.slice(-2);
+            const entries = new Map(local.map(session => [session.开始时间, localHistory(session)]));
+            for (const record of records(remote?.records)) {
+                if (!sessionStart || sessionStart === record.开始时间)
+                    entries.set(record.开始时间, { ...record, 来源: '服务器' });
+            }
+            const recent = [...entries.values()].sort((a, b) => Date.parse(b.开始时间) - Date.parse(a.开始时间)).slice(0, 2);
+            return { 诊断格式: 6, 收集时间: new Date().toISOString(),
+                服务器存储: remote?.persistence || '暂不可用',
+                ...(recent.length ? {} : { 状态: '暂无最近通话记录' }),
+                通话记录: recent };
+        };
         const copyCombined = async (button, onFeedback, sessionStart) => {
             if (disposed || copyRequest || button?.disabled) return;
             const revision = ++copyRevision, owned = current, generation = getState()?.会话?.generation;
@@ -513,18 +610,24 @@
             if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); button.textContent = '正在收集诊断…'; }
             try {
                 onFeedback?.('正在收集诊断…');
-                const data = await collectCombined(sessionStart);
+                const data = await (history ? collectHistory(sessionStart) : collectCombined(sessionStart));
                 if (!isCurrent()) return;
                 if (!sameSession()) throw new Error('session-changed');
-                const text = JSON.stringify(data, null, 2);
+                if (history && !data.通话记录.length) {
+                    if (button) button.textContent = '暂无最近通话记录';
+                    onFeedback?.('暂无最近通话记录');
+                    return;
+                }
+                const text = history ? JSON.stringify(data) : JSON.stringify(data, null, 2);
                 try {
                     if (global.EliYorkDesktop?.writeClipboardText)
                         await global.EliYorkDesktop.writeClipboardText(text);
                     else await global.navigator.clipboard.writeText(text);
                     if (!isCurrent()) return;
                     if (!sameSession()) throw new Error('session-changed');
-                    if (button) button.textContent = '诊断已复制';
-                    onFeedback?.('诊断已复制');
+                    const message = history ? `已复制 ${data.通话记录.length} 份通话诊断` : '诊断已复制';
+                    if (button) button.textContent = message;
+                    onFeedback?.(message);
                 }
                 catch {
                     if (!isCurrent()) return;

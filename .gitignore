@@ -1,5 +1,6 @@
 node_modules
 data/chat-history.json
+data/voice-diagnostics-history.json*
 .env
 cert
 .vscode

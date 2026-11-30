@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { diagnosticConnection } from '../integrations/piik/diagnostics.ts';
 import { sanitizeVoiceDiagnostic } from '../src/views/js/shared/voice-diagnostic-schema.js';
+import { retainDiagnosticSamples, summarizeDiagnosticSample } from '../src/views/js/shared/voice-diagnostic-history.js';
 
 const snapshot = { connectionState: 'connected', iceConnectionState: 'connected',
     peerId: 'secret-peer', connectionId: 'secret-connection',
@@ -54,4 +55,33 @@ test('native output is not mislabeled as measured capture, hardware or encode ti
     assert.equal(stale.视频流[0].实际帧率, null);
     assert.equal(stale.视频流[0].码率_Mbps, null);
     assert.equal(diagnosticConnection({ ...snapshot, metrics: { sampleTimestampMs: null } }, true, true, 0).状态, '等待视频统计');
+});
+
+test('retains observed native edge bandwidth limits and Piik receiver loss denominators separately', () => {
+    const metrics = { ...snapshot.metrics, nativeEdgeQualityState: 'degraded', availableOutgoingKbps: 315,
+        intervalPacketsReceived: 90, intervalPacketsLost: 10, packetLossPercent: 10 };
+    const state = { 采样时间: '2026-11-30T12:00:01.000Z', 共享: [{ 连接: [
+        diagnosticConnection({ ...snapshot, metrics }, true, true, 125),
+        diagnosticConnection({ ...snapshot, metrics }, false, false, 125),
+    ] }] };
+    const compact = summarizeDiagnosticSample(sanitizeVoiceDiagnostic(state));
+    const [sender, receiver] = compact.共享[0].连接.map(row => row.视频流[0]);
+    assert.equal(sender.原生边缘状态, 'degraded');
+    assert.equal(sender.原生边缘限速原因, 'bandwidth');
+    assert.equal(sender.原生边缘估计发送预算_kbps, 315);
+    assert.equal(sender.区间编码帧率, undefined);
+    assert.equal(sender.本端连接估计可用上行_Mbps, undefined);
+    assert.equal(receiver.区间收包, 90);
+    assert.equal(receiver.区间丢包, 10);
+    assert.equal(receiver['区间丢包率_%'], 10);
+    assert.equal(receiver.原生边缘状态, undefined);
+    for (const sample of [
+        diagnosticConnection({ ...snapshot, metrics }, true, true, 11000),
+        diagnosticConnection({ ...snapshot, metrics: { ...metrics, nativeEdgeQualityState: 'unknown' } }, true, true, 75),
+    ]) assert.equal(sample.视频流[0].原生边缘估计发送预算_kbps, null);
+    const ordinary = [0, 2, 3, 4, 5, 6].map(second => ({
+        采样时间: new Date(Date.UTC(2026, 10, 30, 12, 0, second)).toISOString(),
+        共享: [{ 连接: [{ 视频流: [{ 方向: '接收', 宽: 1920, 高: 1080, 实际帧率: 1, '区间丢包率_%': 12 }] }] }],
+    }));
+    assert.ok(retainDiagnosticSamples([...ordinary, compact]).includes(compact));
 });

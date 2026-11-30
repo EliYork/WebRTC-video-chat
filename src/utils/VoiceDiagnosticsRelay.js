@@ -2,7 +2,7 @@ import { sanitizeVoiceDiagnostic } from '../views/js/shared/voice-diagnostic-sch
 
 // Short-lived memory only. A checkpoint is visible only to voice sessions that
 // were already in the same room when it was captured, never to later joiners.
-export const createVoiceDiagnosticsRelay = ({ io, getVoiceOwner, getMembers = () => [...(io.sockets?.sockets?.values() || [])], now = Date.now, timeoutMs = 6500 }) => {
+export const createVoiceDiagnosticsRelay = ({ io, getVoiceOwner, getMembers = () => [...(io.sockets?.sockets?.values() || [])], history, now = Date.now, timeoutMs = 6500 }) => {
     const roomLimits = new Map();
     const checkpoints = new Map();
     const departures = new Map();
@@ -56,14 +56,18 @@ export const createVoiceDiagnosticsRelay = ({ io, getVoiceOwner, getMembers = ()
             prune();
             const key = identity(socket, owner);
             const previous = checkpoints.get(key);
-            if (previous && now() - previous.time < (payload.critical === true ? 500 : 5000)) return false;
+            const final = payload.final === true;
+            if (previous && !(final && !previous.final) &&
+                now() - previous.time < (payload.critical === true ? 500 : 4500)) return false;
             const report = sanitizeVoiceDiagnostic(payload.report);
             if (Buffer.byteLength(JSON.stringify(report)) > 128 * 1024) return false;
-            const audience = new Set(getMembers().filter((member) => getVoiceOwner(member)?.roomId === owner.roomId)
-                .slice(0, 64).map((member) => identity(member, getVoiceOwner(member))));
+            const members = getMembers().map(member => ({ member, owner: getVoiceOwner(member) }))
+                .filter(row => row.owner?.roomId === owner.roomId).slice(0, 64);
+            const audience = new Set(members.map(row => identity(row.member, row.owner)));
             checkpoints.delete(key);
-            checkpoints.set(key, { owner: { ...owner }, socketId: socket.id, time: now(), report, audience });
+            checkpoints.set(key, { owner: { ...owner }, socketId: socket.id, time: now(), report, audience, final });
             while (checkpoints.size > 64) checkpoints.delete(checkpoints.keys().next().value);
+            history?.record(socket, owner, payload, report, members);
             return true;
         },
         async collect(socket) {

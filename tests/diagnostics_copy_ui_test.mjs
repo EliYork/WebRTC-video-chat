@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import ejs from 'ejs';
 import { fileURLToPath } from 'node:url';
 import { sanitizeVoiceDiagnostic } from '../src/views/js/shared/voice-diagnostic-schema.js';
+import * as diagnosticHistory from '../src/views/js/shared/voice-diagnostic-history.js';
 
 const read = (path) => readFileSync(new URL(`../src/views/${path}`, import.meta.url), 'utf8');
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -32,10 +33,11 @@ class Element {
     remove() { this.removed = true; }
 }
 
-function fixture({ clipboardFails = false, saved = [] } = {}) {
+function fixture({ clipboardFails = false, saved = [], history, getSocket } = {}) {
     const timers = new Map();
     const elements = [];
     const copied = [];
+    const copiedText = [];
     const downloads = [];
     const shares = [];
     const connections = [];
@@ -45,6 +47,7 @@ function fixture({ clipboardFails = false, saved = [] } = {}) {
     const window = {
         navigator: { userAgent: 'Windows Chrome/155', clipboard: { async writeText(text) {
             if (clipboardFails) throw new Error('denied');
+            copiedText.push(text);
             copied.push(JSON.parse(text));
         } } },
         document: { hidden: false, body: new Element('body'), createElement(tag) {
@@ -52,7 +55,8 @@ function fixture({ clipboardFails = false, saved = [] } = {}) {
         } },
         setTimeout(fn) { timers.set(++id, fn); return id; },
         clearTimeout(key) { timers.delete(key); },
-        localStorage: { getItem: () => JSON.stringify(saved), setItem() {} },
+        localStorage: { getItem: key => key === 'voice-call-diagnostics-v1' ? JSON.stringify(saved) : 'a'.repeat(64), setItem() {} },
+        crypto: globalThis.crypto,
         Blob,
         URL: { createObjectURL(blob) { downloads.push(blob); return 'blob:diagnostics'; }, revokeObjectURL() {} },
     };
@@ -60,11 +64,38 @@ function fixture({ clipboardFails = false, saved = [] } = {}) {
     vm.runInNewContext(read('js/voice/voice-call-diagnostics.js'), { window });
     const health = { 接收健康格式: 1, 活跃接收: [], 最近回退: [] };
     const runtime = window.VoiceCallDiagnostics.createRuntime({ sanitize: sanitizeVoiceDiagnostic,
-        getState: () => state, getSources: () => shares, getConnections: () => connections, getReceiverHealth: () => health });
+        getState: () => state, getSources: () => shares, getConnections: () => connections, getReceiverHealth: () => health,
+        history, getSocket });
     const button = new Element('button');
     button.textContent = '复制诊断';
-    return { runtime, button, window, timers, copied, downloads, elements, state, shares, connections, health };
+    return { runtime, button, window, timers, copied, copiedText, downloads, elements, state, shares, connections, health };
 }
+
+test('default copy looks up archived calls without rejoining and fills an absent server record from local history', async () => {
+    const first = '2026-11-30T13:40:00.000Z';
+    const second = '2026-11-30T13:45:00.000Z';
+    const saved = [{ 开始时间: first, 结束时间: first, 当前状态: { 采样时间: first },
+        历史采样: [{ 采样时间: first, 连接: [{ quality: { lossPercent: 0 } }] }] }];
+    let reads = 0;
+    const f = fixture({ history: diagnosticHistory, saved, getSocket: () => ({
+        connected: false, timeout(ms) { assert.equal(ms, 2500); return this; },
+        emit(event, key, ack) {
+            assert.equal(event, 'voice:diagnostics:history');
+            assert.equal(key, 'a'.repeat(64));
+            reads++;
+            ack(null, { ok: true, persistence: '已保存', records: [
+                { 开始时间: second, 状态: '已离开', 对端: [{ 采样: [{ 采样时间: second }] }] },
+            ] });
+        },
+    }) });
+    await f.runtime.copyCombined(f.button);
+    assert.equal(reads, 1);
+    assert.equal(f.copied[0].诊断格式, 6);
+    assert.deepEqual(f.copied[0].通话记录.map(record => [record.开始时间, record.来源]), [[second, '服务器'], [first, '本机']]);
+    assert.equal(f.copied[0].通话记录[1].本机.采样[0].连接[0].链路.lossPercent, 0);
+    assert.doesNotMatch(f.copiedText[0], /a{64}|\n/);
+    f.runtime.destroy();
+});
 
 test('room places call log actions in the header and keeps a direct download link', () => {
     const html = ejs.render(read('room/index.ejs'), { channelName: '大厅', roomId: 'lobby', channels: [],

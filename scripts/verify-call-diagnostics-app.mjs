@@ -11,6 +11,19 @@ import { createServer } from 'node:net';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const evidence = mkdtempSync(join(tmpdir(), 'webrtc-call-diagnostics-'));
+const joinVoice = async (page) => {
+    await page.locator('#destroyPeer').click();
+    if (await page.locator('#voiceJoinConfirm').isVisible()) await page.locator('#voiceJoinConfirm').click();
+    await page.waitForFunction(() => document.getElementById('main').dataset.voiceState === 'joined');
+    await page.waitForFunction(() => document.getElementById('toggleAudio').getAttribute('aria-pressed') === 'true');
+};
+const copyDiagnostics = async (page) => {
+    await page.evaluate(() => { delete window.copiedDiagnostics; });
+    await page.locator('[popovertarget="call-tools"]').click();
+    await page.locator('[data-copy-call-diagnostics]').click();
+    await page.waitForFunction(() => Boolean(window.copiedDiagnostics), undefined, { timeout: 8000 });
+    return page.evaluate(() => JSON.parse(window.copiedDiagnostics));
+};
 let app, browser, output = '';
 try {
     const reservation = createServer();
@@ -21,7 +34,9 @@ try {
     const url = `http://127.0.0.1:${port}/room/lobby`;
     app = spawn(process.execPath, [resolve('src/server.js')], {
         cwd: evidence, windowsHide: true,
-        env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), USE_HTTPS: 'false', ENV: 'production', SFU_ENABLED: 'false', CHAT_HISTORY_FILE: join(evidence, 'history.json') },
+        env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), USE_HTTPS: 'false', ENV: 'production', SFU_ENABLED: 'false',
+            PIIK_ENABLED: 'false', CHAT_HISTORY_FILE: join(evidence, 'history.json'),
+            VOICE_DIAGNOSTICS_HISTORY_FILE: join(evidence, 'diagnostics-history.json') },
     });
     app.stdout.on('data', (value) => { output += value; });
     app.stderr.on('data', (value) => { output += value; });
@@ -41,41 +56,47 @@ try {
             Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.copiedDiagnostics = text; } } });
         });
         await page.goto(url);
-        await page.locator('#destroyPeer').click();
-        if (await page.locator('#voiceJoinConfirm').isVisible()) await page.locator('#voiceJoinConfirm').click();
-        await page.waitForFunction(() => !document.getElementById('toggleAudio').disabled);
-        await page.keyboard.press('Escape');
-        await page.locator('#toggleAudio').click();
-        await page.waitForFunction(() => document.getElementById('toggleAudio').getAttribute('aria-pressed') === 'true');
+        await page.evaluate(() => {
+            const noise = document.querySelector('[data-audio-noise-mode]');
+            noise.value = 'browser';
+            noise.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await joinVoice(page);
     }
-    await pages[1].waitForSelector('.video-tile:not(#local-video)');
-    await pages[1].locator('.video-tile:not(#local-video)').first().click({ button: 'right' });
+    const remotePlayer = '#member-cards .member-card:not(#local-video) :is(video, audio)';
+    await pages[1].waitForSelector(remotePlayer, { state: 'attached' });
+    await pages[1].locator('.channel-member.has-member-volume').first().click({ button: 'right' });
     const voiceSlider = pages[1].locator('.peer-volume-popover input').first();
     await voiceSlider.fill('200');
     await voiceSlider.dispatchEvent('input');
-    await pages[1].waitForFunction(() => document.querySelector('.video-tile:not(#local-video) video, .video-tile:not(#local-video) audio')?.muted === true);
+    await pages[1].waitForFunction(selector => document.querySelector(selector)?.muted === true, remotePlayer);
     await pages[1].keyboard.press('Escape');
-    await pages[0].waitForTimeout(2200);
-    await pages[0].evaluate(() => window.VoiceCallDiagnostics.copyCombined(document.querySelector('[data-copy-call-diagnostics]')));
-    const combined = await pages[0].evaluate(() => JSON.parse(window.copiedDiagnostics));
-    assert.equal(combined.诊断格式, 5);
-    assert.equal(combined.未响应原因, null);
-    assert.equal(combined.对端.length, 1);
-    assert.equal(combined.对端[0].状态, '已采样');
-    assert.equal(combined.本机.当前状态.浏览器.浏览器, 'Edge');
-    assert.ok(combined.对端[0].数据.当前会话.历史采样.length > 0);
-    assert.ok(combined.本机.当前状态.连接.some((pc) => pc.音频流?.length > 0));
+    // Each endpoint must have an interval after its first RTP baseline.
+    for (const page of pages) {
+        await page.waitForFunction(() => {
+            const sessions = JSON.parse(localStorage.getItem('voice-call-diagnostics-v1') || '[]');
+            return sessions.at(-1)?.历史采样.some(sample => sample.连接?.some(pc =>
+                pc.音频流?.some(audio => audio.区间收包 > 0 && Number.isFinite(audio.区间丢包))));
+        });
+    }
+    await copyDiagnostics(pages[1]); // Publish the receiver's fresh checkpoint before reading it from the other side.
+    const combined = await copyDiagnostics(pages[0]);
+    assert.equal(combined.诊断格式, 6);
+    const [firstCall] = combined.通话记录;
+    assert.equal(firstCall.来源, '服务器');
+    assert.equal(firstCall.对端.length, 1);
+    assert.equal(firstCall.本机.浏览器.浏览器, 'Edge');
+    assert.ok(firstCall.对端[0].采样.some(sample => sample.连接?.some(pc => pc.音频流?.length > 0)));
+    assert.ok(firstCall.本机.采样.some(sample => sample.连接?.some(pc => pc.音频流?.length > 0)));
+    assert.ok(firstCall.本机.采样.some(sample => sample.连接?.some(pc =>
+        pc.ICE测量?.some(pair => pair.传输协议 === 'udp' && pair.采样间隔_ms > 0))));
+    assert.ok(firstCall.对端[0].采样.some(sample => sample.连接?.some(pc =>
+        pc.音频流?.some(audio => audio.区间收包 > 0 && Number.isFinite(audio.区间丢包)))));
     assert.doesNotMatch(JSON.stringify(combined), /deviceId|peerId|trackIdentifier|candidate-pair|192\.168\./);
-    assert.equal(combined.对端[0].数据.当前状态.本机音频.放大播放.amplifiedPlayers, 1);
-    const player = combined.对端[0].数据.当前状态.输出播放[0].语音播放;
-    assert.equal(player.WebAudio放大, true);
-    assert.equal(player.原生静音, true);
-    assert.equal(player.重复播放风险, false);
-    assert.equal(player.音频轨道数, 1);
     const support = await pages[0].evaluate(() => {
         const supported = navigator.mediaDevices.getSupportedConstraints();
         return { supported: supported.restrictOwnAudio === true,
-            audio: window.VoiceMediaLifecycle.buildScreenCaptureConstraints({}, supported).audio };
+            audio: window.VoiceMediaLifecycle.buildScreenCaptureConstraints({ shareAudio: true }, supported).audio };
     });
     assert.deepEqual(support.audio, support.supported ? { restrictOwnAudio: true } : true);
     // Measure real browser gain output with a synthetic tone and AnalyserNodes.
@@ -136,9 +157,23 @@ try {
     const saved = await pages[0].evaluate(() => JSON.parse(localStorage.getItem('voice-call-diagnostics-v1')));
     assert.ok(saved.at(-1).结束时间);
     assert.ok(saved.at(-1).事件.length);
+    await joinVoice(pages[0]);
+    const latest = await copyDiagnostics(pages[0]);
+    assert.equal(latest.通话记录.length, 2);
+    const [secondCall] = latest.通话记录;
+    assert.notEqual(secondCall.开始时间, firstCall.开始时间);
+    assert.equal(latest.通话记录[1].开始时间, firstCall.开始时间);
+    await pages[0].locator('#destroyPeer').click();
+    await pages[0].waitForFunction(() => document.getElementById('destroyPeer').dataset.sessionAction === 'join');
+    await pages[0].evaluate(() => localStorage.removeItem('voice-call-diagnostics-v1'));
+    await pages[0].reload();
+    const afterReload = await copyDiagnostics(pages[0]);
+    assert.deepEqual(afterReload.通话记录.map(call => call.开始时间), [secondCall.开始时间, firstCall.开始时间]);
+    assert.ok(afterReload.通话记录.every(call => call.来源 === '服务器' && call.状态 === '已离开'));
+    assert.equal(afterReload.通话记录[1].对端.length, 1);
     assert.deepEqual(errors, []);
-    writeFileSync(join(evidence, 'result.json'), JSON.stringify({ combined, gain, saved, errors }, null, 2));
-    process.stdout.write(`PASS: paired real Socket.IO/RTC diagnostics, local session persistence, 200% tone measurement, independent gains and fullscreen controls. Evidence: ${evidence}\n`);
+    writeFileSync(join(evidence, 'result.json'), JSON.stringify({ combined, afterReload, gain, errors }, null, 2));
+    process.stdout.write(`PASS: paired Socket.IO/RTC diagnostics, server recovery after reload, 200% tone measurement, independent gains and fullscreen controls. Evidence: ${evidence}\n`);
 } finally {
     await browser?.close();
     if (app?.exitCode === null) { app.kill(); await once(app, 'exit'); }

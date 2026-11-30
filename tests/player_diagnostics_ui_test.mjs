@@ -118,11 +118,11 @@ test('log dialog copies the selected call and asks before clearing history', () 
     select.dispatchEvent({ type: 'change' });
     button('复制诊断').click();
     assert.equal(copied, sessions[0].开始时间);
-    button('清除历史通话').click();
+    button('清除本机历史通话').click();
     assert.equal(cleared, 0);
     button('取消').click();
     assert.equal(button('确认清除').hidden, true);
-    button('清除历史通话').click();
+    button('清除本机历史通话').click();
     button('确认清除').click();
     assert.equal(cleared, 1);
     dialog.close();
