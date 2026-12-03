@@ -1,6 +1,6 @@
 # 晓语音 · Windows x64
 
-开发者发布 Windows 客户端使用 `npm run release -- deploy --scope windows`，范围和回滚以 [统一部署指南](../../docs/DEPLOYMENT.md) 为准。
+开发者发布 Windows 客户端使用 `npm run release -- deploy`，范围和回滚以 [统一部署指南](../../docs/DEPLOYMENT.md) 为准。
 
 下载 **晓语音-Setup-0.1.12-x64.exe** 并双击，为当前用户安装（不需要管理员权限）。之后双击桌面 **晓语音**。客户端默认连接 **https://voice.eliyork.com/room/lobby**，与普通浏览器共享频道、成员、聊天与语音。已安装的 0.1.11 使用同一更新源，保留现有 AppData 配置。
 

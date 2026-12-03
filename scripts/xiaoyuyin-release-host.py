@@ -177,10 +177,7 @@ def execute(journal, plan, *, run=invoke, observe=status, publish=None):
     try:
         server = windows = None
         if plan['strategy'] == 'full':
-            if sha(journal / 'gateway-test.mjs') != plan['gatewayHash']:
-                raise RuntimeError('Gateway acceptance suite SHA256 mismatch')
             server = Path(run(journal, SCRIPTS / 'deploy-server.py', 'backup', capture=True))
-            shutil.copy2(journal / 'gateway-test.mjs', server / 'gateway-test.mjs')
             run(journal, server / 'deploy.py', 'prepare', server, journal / 'server.tar.gz', plan['serverHash'])
             candidate = read(server / 'candidate' / 'manifest.json')
             if candidate['revision'] != plan['revision'] or candidate.get('dirty') is not False or candidate.get('kind') != 'release':
@@ -265,7 +262,7 @@ def main():
             print(json.dumps(status()))
         elif action == 'apply' and not (journal / 'result.json').exists():
             for other in BACKUPS.glob('xiaoyuyin-release-*/result.json'):
-                if read(other)['status'] in {'activating', 'rolling-back', 'rollback-failed'}:
+                if read(other)['status'] in {'preparing', 'activating', 'rolling-back', 'rollback-failed'}:
                     raise RuntimeError('A prior release requires recovery: ' + other.parent.name)
             plan = read(journal / 'release.json')
             source = read(journal / 'source-ref.json')

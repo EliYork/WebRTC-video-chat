@@ -48,52 +48,54 @@ if (changes)
     throw new Error(
         'Piik source has local changes; review them before building the pinned dependency.'
     );
-run(process.execPath, [
-    process.env.npm_execpath ||
-        join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'),
-    'ci',
-    '--ignore-scripts',
-    '--no-audit',
-    '--no-fund',
-]);
-await checkPiikTypes(source, home);
-await build({
-    entryPoints: [join(home, 'client.ts')],
-    bundle: true,
-    format: 'iife',
-    platform: 'browser',
-    target: 'es2022',
-    minify: true,
-    plugins: [piikClientOverlay],
-    define: {
-        'import.meta.url': '"/vendor/piik-client.js"',
-        'import.meta.env': '{}',
-    },
-    outfile: join(out, 'client.js'),
-    legalComments: 'eof',
-});
-await build({
-    entryPoints: [join(source, 'src/shared/protocol.ts')],
-    bundle: true,
-    format: 'esm',
-    platform: 'node',
-    outfile: join(out, 'protocol.mjs'),
-    legalComments: 'eof',
-});
+if (!process.argv.includes('--prepared-dependencies')) {
+    run(process.execPath, [
+        process.env.npm_execpath ||
+            join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'),
+        'ci',
+        '--ignore-scripts',
+        '--no-audit',
+        '--no-fund',
+    ]);
+}
+const licenses = await import(pathToFileURL(join(source, 'scripts/package-licenses.mjs')));
+if (!process.argv.includes('--prepared-web')) {
+    await checkPiikTypes(source, home);
+    await build({
+        entryPoints: [join(home, 'client.ts')],
+        bundle: true,
+        format: 'iife',
+        platform: 'browser',
+        target: 'es2022',
+        minify: true,
+        plugins: [piikClientOverlay],
+        define: {
+            'import.meta.url': '"/vendor/piik-client.js"',
+            'import.meta.env': '{}',
+        },
+        outfile: join(out, 'client.js'),
+        legalComments: 'eof',
+    });
+    await build({
+        entryPoints: [join(source, 'src/shared/protocol.ts')],
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        outfile: join(out, 'protocol.mjs'),
+        legalComments: 'eof',
+    });
+    licenses.writeWebLicenseNotices(source, join(out, 'third-party-web.txt'), [
+        'sdp-transform',
+        'zod',
+    ]);
+    writeFileSync(
+        join(out, 'third-party-web.txt'),
+        readFileSync(join(source, 'LICENSE'), 'utf8') +
+            '\n' +
+            readFileSync(join(out, 'third-party-web.txt'), 'utf8')
+    );
+}
 copyFileSync(join(source, 'LICENSE'), join(out, 'LICENSE-Piik.txt'));
-const licenses = await import(
-    pathToFileURL(join(source, 'scripts/package-licenses.mjs'))
-);
-licenses.writeWebLicenseNotices(source, join(out, 'third-party-web.txt'), [
-    'sdp-transform',
-    'zod',
-]);
-writeFileSync(
-    join(out, 'third-party-web.txt'),
-    readFileSync(join(source, 'LICENSE'), 'utf8') +
-        '\n' +
-        readFileSync(join(out, 'third-party-web.txt'), 'utf8')
-);
 if (!webOnly) {
     const go = process.env.PIIK_GO || 'go';
     const overlay = preparePiikGoOverlay(source, out);
@@ -112,24 +114,26 @@ if (!webOnly) {
             else process.env.GOFLAGS = previous;
         }
     };
-    run(go, [
-        'build',
-        ...goFlags,
-        '-p',
-        '4',
-        '-o',
-        join(
-            serverDirectory,
-            serverTarget.goos === 'windows' ? 'piik-server.exe' : 'piik-server'
-        ),
-        './cmd/piik-server',
-    ], source, { ...process.env, GOOS: serverTarget.goos, GOARCH: serverTarget.goarch, CGO_ENABLED: '0' });
-    writeGoNotices(() => licenses.writeServerLicenseNotices(
-        source,
-        join(serverDirectory, 'third-party-go.txt'),
-        go,
-        serverTarget,
-    ));
+    if (!process.argv.includes('--app-only')) {
+        run(go, [
+            'build',
+            ...goFlags,
+            '-p',
+            '4',
+            '-o',
+            join(
+                serverDirectory,
+                serverTarget.goos === 'windows' ? 'piik-server.exe' : 'piik-server'
+            ),
+            './cmd/piik-server',
+        ], source, { ...process.env, GOOS: serverTarget.goos, GOARCH: serverTarget.goarch, CGO_ENABLED: '0' });
+        writeGoNotices(() => licenses.writeServerLicenseNotices(
+            source,
+            join(serverDirectory, 'third-party-go.txt'),
+            go,
+            serverTarget,
+        ));
+    }
     if (process.argv.includes('--native')) {
         if (process.platform !== 'win32')
             throw new Error('This native build target requires Windows');

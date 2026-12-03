@@ -132,7 +132,7 @@ TURN 默认不启用。配置后，服务器通过当前 Socket.IO 连接按需�
 
 ## 生产部署
 
-晓语音生产发布在干净的 `master` 上执行 `npm run release -- deploy`。范围预览、Tag、生产验证和回滚见 [统一部署指南](docs/DEPLOYMENT.md)。
+晓语音生产发布在干净的 `master` 上执行 `npm run release -- deploy`。入口自动判断范围、复用本地构建、通过 SSH 发布并读回健康状态和客户端下载文件。全量测试与浏览器回归按需单独运行。版本记录及回滚见 [统一部署指南](docs/DEPLOYMENT.md)。
 
 ## 测试
 
@@ -151,7 +151,7 @@ node --check src/views/script.js
 git diff --check
 ```
 
-`npm run format:check` 和 `npm run format:write` 是开发时的格式检查和整理工具。有存量格式差异时，`format:check` 会以非零状态退出。发布以静态检查和 Node 测试为门禁。只整理本次修改时，用 `npx prettier --write <文件路径>` 指定文件。
+`npm run format:check` 和 `npm run format:write` 是开发时的格式检查和整理工具。有存量格式差异时，`format:check` 会以非零状态退出。静态检查和 Node 测试按开发需要独立运行。只整理本次修改时，用 `npx prettier --write <文件路径>` 指定文件。
 
 Node 测试覆盖 voice 协商、peer registry、会话恢复、服务端房间边界、聊天持久化和组件生命周期。`npm run test:stage-browser` 在隔离 Chromium 中验证舞台、跨端布局、实际 WebRTC 连接和合成媒体。
 

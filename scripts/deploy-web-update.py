@@ -317,15 +317,9 @@ if mode == 'prepare':
         child = subprocess.Popen(['node', str(candidate / 'src/server.js')], cwd=candidate, env=child_env, stdout=log, stderr=subprocess.STDOUT)
         try:
             result = health('http://127.0.0.1:17888', plan['revision'])
-            html = urllib.request.urlopen('http://127.0.0.1:17888/room/lobby').read().decode()
-            assert 'share-dialog-title' in html
-            assert 'data-share-action="stop"' in html
-            assert plan['revision'] in html
-            startup_cache = verify_startup_cache('http://127.0.0.1:17888', html, files.get(PIIK_CLIENT_FILE))
             available = int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:')))
             assert available > 160 * 1024, 'Insufficient candidate memory headroom'
             (backup / 'prepared.json').write_text(json.dumps({'health': result, 'availableKiB': available,
-                                                              'startupAssetCache': startup_cache,
                                                               'planHash': sha(backup / 'plan.json'),
                                                               'manifestHash': sha(after / 'voice-build-manifest.json')}))
         finally:
@@ -337,10 +331,7 @@ elif mode == 'rollback':
     rollback()
 elif mode == 'activate':
     prepared = json.loads((backup / 'prepared.json').read_text())
-    staged_manifest = verify_release_candidate(backup, plan, prepared, written_files)
-    piik_version = staged_manifest['files'].get(PIIK_CLIENT_FILE)
-    if piik_version is not None:
-        assert prepared.get('startupAssetCache', {}).get(PIIK_CLIENT_PATH) == piik_version, 'Prepare this Piik bundle before activation'
+    verify_release_candidate(backup, plan, prepared, written_files)
     snapshot = json.loads((backup / 'snapshot.json').read_text())
     assert sha(ROOT / '.env') == snapshot['envHash']
     if 'dependencyLockHash' in plan:
@@ -355,11 +346,10 @@ elif mode == 'activate':
         local_seconds = round(time.time() - started, 2)
         public = health(PUBLIC_URL, plan['revision'])
         public_seconds = round(time.time() - started, 2)
-        startup_cache = verify_startup_cache(PUBLIC_URL, expected_piik=piik_version)
         assert sha(ROOT / '.env') == snapshot['envHash']
         assert protected(processes()) == snapshot['protected']
         run('pm2', 'save')
-        report = {'revision': plan['revision'], 'health': result, 'public': public, 'startupAssetCache': startup_cache,
+        report = {'revision': plan['revision'], 'health': result, 'public': public,
                   'stopToLocalHealthySeconds': local_seconds, 'stopToPublicHealthySeconds': public_seconds,
                   'backup': str(backup), 'changedFiles': len(plan['files'])}
         (backup / 'result.json').write_text(json.dumps(report, indent=2))

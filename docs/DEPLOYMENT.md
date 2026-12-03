@@ -2,37 +2,38 @@
 
 普通的「部署晓语音的新版本」使用统一入口的 `deploy`，比较生产读回与目标 Git 提交，再发布需要更新的组件。只有涉及不可逆数据迁移、重大兼容性破坏或晓语音以外的生产变更时，需另行确认并制定切换方案。
 
-## 入口
+## 日常发布
 
-在 Windows 项目根目录运行。准备 Node、Python 3.11+、Git、OpenSSH、仓库既有浏览器测试环境。只有选中原生 Windows 客户端才需要 MSVC/WGC 构建工具；媒体场景需要 Go。若 Go 未加入 PATH，可用 `PIIK_GO` 指向本机的 `go.exe`。
+在 Windows 项目根目录、干净的 `master` 上执行：
 
 ```powershell
-$env:XIAOYUYIN_SSH_HOST = 'xiaoyuyin-production'
-npm run release -- plan
 npm run release -- deploy
-npm run release -- deploy --scope web
-npm run release -- deploy --scope node
-npm run release -- deploy --scope server
-npm run release -- deploy --scope windows
-npm run release -- build --baseline C:/private/production-status.json
-npm run release -- inspect --journal xiaoyuyin-release-YYYYMMDDTHHMMSS-xxxxxxxx
-npm run release -- rollback --journal xiaoyuyin-release-YYYYMMDDTHHMMSS-xxxxxxxx
 ```
 
-SSH 别名由运维人员通过本机 OpenSSH 配置，使用管理现有 PM2 的账户，预先校验服务器主机密钥。统一入口将工具和待发布文件上传到 `/www/backup/voice-deploy` 的独立私有目录。本地构建用 `plan` 输出中的 `production` 对象作为离线基线，`build` 也可直接读生产基线。线上部署始终重新读回生产。
+入口通过本机 OpenSSH 别名 `eliyork-site-admin` 读取线上组件版本、提交、更新源及健康状态。其他发布机可一次配置 SSH 别名或覆盖 `XIAOYUYIN_SSH_HOST`。工作区应提交本次实际改动。客户端有更新时，先在 `desktop/windows/release-history.json` 顶部填写与目标版本对应的真实说明。入口核对版本和说明，必要时同步 Windows 包版本及锁文件。服务端组件版本按线上记录递增。
 
-常规入口要求待发布 Git 提交已经审阅、工作区干净。需要随部署提交时，使用 `deploy --commit-message <说明> --commit-path <文件>`，按文件重复传入 `--commit-path`，显式路径必须覆盖当前全部改动。Windows 版本低于或等于线上版本且确需更新时，`deploy` 自动提交客户端版本及锁文件；独立 `build` 可用 `--commit-windows-version` 显式授权该提交。构建使用目标提交的独立工作树。输出用 `--output` 指定，默认使用本机临时目录并保留产物。
+无组件变化即结束。需要发布时，入口使用本地短路径工作树构建，校验文件清单与摘要，通过 SSH 上传。沿用已构建提交的注解 Tag、原子推送与远端读回。站点锁内再次核对基线，再替换文件、重启受影响服务并读回健康与下载源。结果包含组件版本、提交和事务回执。线上恢复沿用原备份和回滚入口。
 
-开发及发布沿用 `master`。本地 `master` 必须跟踪发布仓库的 `master`。正式构建及测试通过后，`deploy` 为准确的已构建提交创建注解 Tag，Tag 名与发布目录同名，随后用一次非强制的原子推送发布 `master` 和该 Tag。只有远端 `master` 与解引用后的 Tag 都指向构建提交，才发起生产切换。推送失败时生产保持原状态。若生产随后回滚，Git 提交和 Tag 保留。并行发布时其他提交仍可能推进远端 master，生产状态以已切换的 Tag 和回执为准。代码撤回通过 `master` 上的新 revert 或修复提交处理。
+普通 Node 差分直接打包改动文件。网页按需生成静态资源。Piik、Electron 和原生工具链只在相应构建需要时准备。相同安装或构建输入可以复用本机产物，命中前核对已记录的输出摘要。默认本地位置为 `C:\xyrel`，其中 `w` 是工具专用工作树，`runs` 保存日志、制品和基线。可一次配置 `XIAOYUYIN_RELEASE_HOME` 指向可写短路径。固定 Piik 优先使用项目已有的 `integrations/piik/.deps/upstream`；首次安装缺少的依赖需要联网。Windows SDK 通过磁盘上的头文件、库和编译器探测。过期 30 天的阶段缓存、差分缓存和托管临时目录在后续构建时清理，正式发布记录单独保存。
+
+本地失败后修复报错并重跑同一命令。SSH 在生产切换期间中断时，先按输出的事务名检查回执；锁被占用时等待原进程结束。需要撤回时使用同一事务的回滚入口。
+
+```powershell
+npm run release -- plan
+npm run release -- inspect --journal <事务名>
+npm run release -- rollback --journal <事务名>
+```
+
+离线本地构建可用 `npm run release -- build --baseline <生产状态.json>`。全量测试、浏览器回归、网关场景和故障模拟均为独立开发命令，按具体改动或排查需要运行。功能、UI 和使用体验由维护者日常使用验收。
 
 ## 范围与版本
 
 | 组件 | 常见改动 | 路径与验证 |
 | --- | --- | --- |
-| 网页 | 页面、样式、浏览器集成、启动资源 | `deploy-web-update.py`，网页场景、启动缓存与文件读回；Piik 浏览器集成变更增加媒体验证 |
-| Node | HTTP、Socket.IO、聊天及网关 | `deploy-web-update.py`，Node 回归、候选健康及生产媒体就绪 |
-| 原生媒体服务 | Go、媒体进程配置、服务依赖 | `deploy-server.py`，完整服务端 TAR，隔离 Go/Node 和网关验证 |
-| Windows | Electron、内嵌采集、Windows 安装器 | `deploy-desktop-update.py`，更新器、原生场景、打包后启动、安装包与更新源验证 |
+| 网页 | 页面、样式、浏览器集成、启动资源 | 网页差分、静态资源摘要 |
+| Node | HTTP、Socket.IO、聊天及网关 | Node 差分、进程健康与构建号 |
+| 原生媒体服务 | Go、媒体进程配置、服务依赖 | Linux 服务端 TAR、文件摘要与服务健康 |
+| Windows | Electron、内嵌采集、Windows 安装器 | 安装器、blockmap、更新清单及公网下载读回 |
 
 依赖变化或首次建立服务端基线时选择完整服务端。共享构建或上游协议来源变化时扩展到受影响的组件。网页差分可能需重启 Node 来重新装载模板和资源。Node 进程的健康检查 build ID 记录运行切换，独立组件字段记录实际产物来源。默认范围以各组件部署提交分别计算 Git 差异。来源不明时优先使用线上文件摘要或重新构建受影响组件；历史安装包的下载源提供已发布版本下限。版本号为每组件独立递增的发布元数据，Windows 同时写入安装包。候选进入切换前在站点锁内保留版本号。已保留的版本即使撤回也不得复用，已安装客户端通过更高版本接收修复。根包版本的显式上调进入完整服务端发布。修改 SFU、RNNoise 或品牌图标构建输入时，随源代码提交对应的生成产物。旧版本仍使用原有 PM2 名称、应用 ID、Windows 配置目录及 `https://voice.eliyork.com/downloads/windows/` 更新源。新包装 ZIP/TAR 使用 `xiaoyuyin`，安装器仍使用既有下载文件名。
 

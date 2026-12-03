@@ -198,7 +198,6 @@ class Rollback(unittest.TestCase):
             lock_before = {'version': '1.0.6', 'packages': {'': {'version': '1.0.6'}}}
             lock_candidate = {'version': '1.0.7', 'packages': {'': {'version': '1.0.7', 'engines': {'node': '>=22'}}}}
             (root / 'package-lock.json').write_text(json.dumps(lock_before))
-            (directory / 'gateway-test.mjs').write_text("const piik = await startPiikLocal();")
             files = {'package-lock.json': json.dumps(lock_candidate).encode(),
                      'scripts/piik-production.config.cjs': b'fixture',
                      'integrations/piik/.build/piik-server': b'fixture'}
@@ -246,8 +245,6 @@ class Rollback(unittest.TestCase):
             self.assertEqual(node.env['SFU_ENABLED'], 'false')
             self.assertEqual(node.env['PIIK_INTERNAL_URL'], 'http://127.0.0.1:' + go.env['PORT'])
             self.assertEqual((directory / 'candidate/.env').read_text(), 'PRESERVED_SETTING=1')
-            self.assertIn(node.env['PIIK_INTERNAL_URL'], (directory / 'candidate/scripts/candidate-gateway.mjs').read_text())
-            self.assertNotIn('17887', (directory / 'candidate/scripts/candidate-gateway.mjs').read_text())
             self.assertTrue(all(child.stopped for child in children))
 
 

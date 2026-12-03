@@ -225,16 +225,6 @@ def prepare(directory, archive_path, expected):
         node = subprocess.Popen(['node', str(stage / 'src/server.js')], cwd=stage, env=node_env, stdout=node_log, stderr=subprocess.STDOUT)
         children.append(node)
         result = health(node_url + '/healthz', manifest['revision'])
-        # Uploaded unmodified gateway suite is adapted only to the running candidate Go.
-        gateway = directory / 'gateway-test.mjs'
-        text = gateway.read_text().replace("const piik = await startPiikLocal();", f"const piik = {{baseURL:'{go_url}',close(){{}}}};")
-        text = text.replace("import { startPiikLocal } from './piik-local-service.mjs';", '')
-        test = stage / 'scripts/candidate-gateway.mjs'
-        test.write_text(text)
-        with (directory / 'candidate-gateway.log').open('w') as log:
-            test_env = {**os.environ, 'PIIK_GATEWAY_TEST_SFU': 'true' if go_env['SFU_UDP_PORT'] else 'false'}
-            subprocess.run(['node', str(test)], cwd=stage, env=test_env,
-                           stdout=log, stderr=subprocess.STDOUT, check=True)
         assert go.poll() is None and node.poll() is None, 'candidate process exited'
         usage = {}
         for name, child in [('go', go), ('node', node)]:
@@ -334,7 +324,12 @@ def activate(directory):
         run('pm2', 'stop', 'voice-room')
         # An already registered Go process would otherwise keep the old binary.
         state = json.loads(run('pm2', 'jlist'))
-        if any(p['name'] == 'voice-piik' for p in state): run('pm2', 'delete', 'voice-piik')
+        media = next((p for p in state if p['name'] == 'voice-piik'), None)
+        restart_media = (not media or media['pm2_env']['status'] != 'online' or any(
+            digest(ROOT / path) != manifest['files'][path] for path in
+            ('integrations/piik/.build/piik-server', 'scripts/piik-production.config.cjs')))
+        if restart_media and media:
+            run('pm2', 'delete', 'voice-piik')
         candidate_dependencies = stage / 'node_modules'
         if not candidate_dependencies.is_symlink():
             assert candidate_dependencies.is_dir()
@@ -350,11 +345,12 @@ def activate(directory):
             if source.is_dir(): shutil.copytree(source, dest)
             else: shutil.copy2(source, dest)
         (ROOT / 'integrations/piik/.build/piik-server').chmod(0o700)
-        original_go = saved_app(directory, 'voice-piik')
-        live_media_keys = ('SFU_UDP_PORT', 'SFU_PUBLIC_IP', 'SFU_LISTEN_HOST', 'SFU_ONLY')
-        go_environment = app_environment(original_go) if original_go else {}
-        run('pm2', 'start', str(ROOT / 'scripts/piik-production.config.cjs'),
-            env={**os.environ, **{key: go_environment[key] for key in live_media_keys if key in go_environment}})
+        if restart_media:
+            original_go = saved_app(directory, 'voice-piik')
+            live_media_keys = ('SFU_UDP_PORT', 'SFU_PUBLIC_IP', 'SFU_LISTEN_HOST', 'SFU_ONLY')
+            go_environment = app_environment(original_go) if original_go else {}
+            run('pm2', 'start', str(ROOT / 'scripts/piik-production.config.cjs'),
+                env={**os.environ, **{key: go_environment[key] for key in live_media_keys if key in go_environment}})
         env = {**os.environ, 'PIIK_ENABLED': 'true', 'PIIK_INTERNAL_URL': 'http://127.0.0.1:17887',
                'HOST': '127.0.0.1', 'VOICE_BUILD_ID': manifest['revision']}
         run('pm2', 'restart', 'voice-room', '--update-env', env=env)

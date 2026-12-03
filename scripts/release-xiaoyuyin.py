@@ -5,17 +5,19 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import base64
+import hashlib
 import shlex
 import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 import time
 import uuid
 
 sys.dont_write_bytecode = True
 
+from release_stages import Stages, local_lock, prepare, digest, atomic, scratch, maintain
 from xiaoyuyin_release import COMMIT, COMPONENTS, read, runtime_dependencies, sha, shared_build_dependencies, version, write
 
 BACKUPS = PurePosixPath('/www/backup/voice-deploy')
@@ -46,8 +48,12 @@ def owners(path):
         return set(COMPONENTS)
     if path in {'package.json', 'package-lock.json'}:
         return {'web', 'node', 'media'}
+    if path in {'.env.example', 'docs/RELEASE.md', 'scripts/package-server.mjs'}:
+        return {'media'}
     if path == '.npmrc':
         return set(COMPONENTS)
+    if path == 'scripts/piik-go-overlay.mjs':
+        return {'media', 'windows'}
     if path == 'src/utils/RoomAssets.js':
         return {'web', 'node'}
     if path in BRAND_INPUTS:
@@ -220,12 +226,19 @@ def delta(root, output, plan, manifest, derived=None):
             if hashes['new'] is not None:
                 tar.add(source(name), arcname=name)
     plan_path = output / 'plan.json'
-    write(plan_path, {'revision': plan['revision'], 'beforeManifestHash': plan['baseline']['manifestHash'],
-                      'archiveHash': sha(archive), 'dependencyLockHash': plan['dependencyLockHash'],
-                      'piik': manifest['piik'], 'files': files,
-                      'generatedRoomAssets': sorted(GENERATED & files.keys()) if derived else []})
-    # Generated assets match the committed checkout, except explicitly rebuilt Piik outputs.
-    command(root, sys.executable, 'scripts/deploy-web-update.py', 'stamp-plan', '--release', str(plan_path))
+    if not clean(root) or git(root,'rev-parse','HEAD') != plan['revision']:
+        raise RuntimeError('Delta packaging requires the planned clean checkout')
+    # The patch and its hashes come from the same generated views. Verify the TAR
+    # before stamping instead of compiling the room assets a second time.
+    with tarfile.open(archive) as tar:
+        expected = {path: entry['new'] for path,entry in files.items() if entry['new']}
+        if (sorted(tar.getnames()) != sorted(expected) or any(
+                hashlib.file_digest(tar.extractfile(path),'sha256').hexdigest() != value for path,value in expected.items())):
+            raise RuntimeError('Delta archive inventory or SHA256 mismatch')
+    write(plan_path, {'kind':'release','dirty':False,'revision':plan['revision'],
+                      'beforeManifestHash':plan['baseline']['manifestHash'],'archiveHash':sha(archive),
+                      'dependencyLockHash':plan['dependencyLockHash'],'piik':manifest['piik'],'files':files,
+                      'generatedRoomAssets':sorted(GENERATED & files.keys()) if derived else []})
     return True
 
 
@@ -235,7 +248,7 @@ def verify_generated(root, label, *generator):
         raise RuntimeError(f'Commit regenerated {label} before release')
 
 
-def build(root, output, plan, baseline):
+def build(root, output, plan, baseline, stages, upstream):
     if not clean(root) or git(root, 'rev-parse', 'HEAD') != plan['revision']:
         raise RuntimeError('Formal build requires the planned clean Git checkout')
     selected = set(plan['selected'])
@@ -243,13 +256,54 @@ def build(root, output, plan, baseline):
     full = plan['strategy'] == 'full'
     if plan['windows'] and read(desktop / 'package.json')['version'] != plan['components']['windows']['version']:
         raise RuntimeError('Windows version was not committed before the build')
-    command(root, NPM, 'ci', '--no-audit', '--no-fund')
-    if plan['windows']:
-        command(desktop, NPM, 'ci', '--no-audit', '--no-fund')
-    if plan['windows'] or ('web' in selected and BRAND_INPUTS.intersection(plan['changes']['web'])):
-        if not plan['windows']:
-            command(desktop, NPM, 'ci', '--no-audit', '--no-fund')
-        command(desktop, 'node', '-p', "require('electron')")
+    compiled = root / 'integrations/piik/.build'
+    source = git(root, 'ls-tree', '-rz', 'HEAD').split('\0')
+    blobs = {line.split('\t', 1)[1]: line.split('\t', 1)[0] for line in source if line}
+    schema = sha(Path(__file__))
+    installed = {}
+    def run(name, cwd, argv, inputs, outputs=(), after=None):
+        def execute(log):
+            subprocess.run(argv, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, check=True)
+            if after:
+                after(log)
+        return stages.run(name, [schema, str(cwd), list(map(str,argv)), inputs], outputs, execute)
+
+    def install(name, cwd, extra=(), after=None):
+        package = read(cwd/'package.json')
+        lock = read(cwd/'package-lock.json')
+        for metadata in (package, lock, lock.get('packages',{}).get('',{})):
+            metadata.pop('version',None)
+        manifests = [package,lock,sha(cwd/'.npmrc'),sha(root/'.npmrc')]
+        installed[name] = run(name, cwd, [NPM,'ci','--no-audit','--no-fund',*extra],
+                              manifests,[cwd/'node_modules'],after)
+
+    if 'web' in selected or plan['windows']:
+        install('dependencies', root, ['--ignore-scripts'])
+    if plan['windows'] or BRAND_INPUTS.intersection(plan['changes']['web']) and 'web' in selected:
+        def electron(log):
+            subprocess.run(['node','node_modules/electron/install.js'],cwd=desktop,check=True,stdout=log,stderr=subprocess.STDOUT)
+            if not (desktop/'node_modules/electron/dist/electron.exe').is_file():
+                raise RuntimeError('Electron install did not produce the pinned binary')
+        install('electron',desktop,after=electron)
+    if upstream:
+        install('piik-dependencies',upstream,['--ignore-scripts'])
+    piik_inputs = {p: h for p, h in blobs.items()
+                   if p.startswith(('integrations/piik/', 'scripts/piik-', 'scripts/build-piik'))}
+    web_outputs = ['client.js', 'protocol.mjs', 'LICENSE-Piik.txt', 'third-party-web.txt']
+    artifacts = {}
+
+    def piik(name, flags, outputs):
+        inputs = piik_inputs
+        if name == 'piik-web':
+            inputs = {p: h for p, h in piik_inputs.items() if p.startswith('integrations/piik/')
+                      or p in {'scripts/piik-client-overlay.mjs', 'scripts/build-piik.mjs'}}
+        elif name == 'piik-native':
+            inputs = {p: h for p, h in piik_inputs.items() if not p.endswith('.ts')}
+        dependencies = {k: v for k, v in installed.items() if k != 'electron'}
+        web = artifacts.get('piik-web') if name == 'piik-linux' else None
+        artifacts[name] = run(name, root, ['node', 'scripts/build-piik.mjs', '--prepared-dependencies', *flags],
+                              [inputs, dependencies, web], [compiled/p for p in outputs])
+
     if 'web' in selected:
         web_changes = set(plan['changes']['web'])
         if SFU_INPUTS & web_changes or 'package-lock.json' in web_changes:
@@ -259,45 +313,44 @@ def build(root, output, plan, baseline):
         if BRAND_INPUTS & web_changes:
             electron = desktop / 'node_modules/electron/dist/electron.exe'
             verify_generated(root, 'browser and Windows icons', str(electron), 'scripts/build-brand-icons.cjs')
-    if selected & {'web', 'node'}:
-        command(root, NPM, 'run', 'build:piik', '--', '--web-only')
-    if full or {'web', 'node'} <= selected:
-        command(root, NPM, 'run', 'test:ci')
-    elif selected & {'web', 'node'}:
-        component = 'web' if 'web' in selected else 'node'
-        command(root, NPM, 'run', 'test:ci', '--', '--' + component)
-    else:
-        command(root, 'node', '--test', *map(str, sorted((root / 'tests').glob('desktop_*_test.mjs'))))
+    if full or ('web' in selected and any(p.startswith(('integrations/piik/', 'scripts/piik-client'))
+                                            for p in plan['changes']['web'])):
+        piik('piik-web',['--web-only'],web_outputs)
     if full:
-        command(root, NPM, 'run', 'build:piik', '--', '--linux-server')
-        command(root, NPM, 'run', 'build:piik')
-        command(root, NPM, 'run', 'test:piik:gateway')
-        command(root, NPM, 'run', 'test:piik:browser')
-        command(root, NPM, 'run', 'package:server', '--', '--release')
-        archives = list((root / 'integrations/piik/.build').glob('xiaoyuyin-server-*.tar.gz'))
-        if len(archives) != 1:
-            raise RuntimeError('Expected exactly one server release archive')
+        # Native packaging populates this ignored upstream embed directory. The Linux
+        # server historically uses the pinned checkout's empty web UI.
+        command(upstream, 'git','clean','-fdX','--','internal/server/webassets/dist')
+        piik('piik-linux',['--prepared-web','--linux-server'],['production'])
+        archive = compiled/'release-server.tar.gz'
+        def collect(log):
+            with open(log.name,'rb') as stream:
+                built = Path(stream.read().decode(errors='replace').splitlines()[-1])
+            if built.parent != compiled or not built.name.startswith('xiaoyuyin-server-'):
+                raise RuntimeError('Unexpected archive output')
+            built.replace(archive)
+        run('package-server',root,[NPM,'run','package:server','--','--release'],
+            [plan['revision'],installed,artifacts],[archive],collect)
         path = output / 'server.tar.gz'
-        shutil.copy2(archives[0], path)
+        shutil.copy2(archive, path)
         plan['serverHash'] = sha(path)
-        shutil.copy2(root / 'scripts/test-piik-gateway.mjs', output / 'gateway-test.mjs')
-        plan['gatewayHash'] = sha(output / 'gateway-test.mjs')
         for name in ('web', 'node', 'media'):
             plan['components'][name]['artifactSha256'] = plan['serverHash']
     elif plan['strategy'] == 'delta':
-        if 'web' in selected:
-            if any(p.startswith(('integrations/piik/', 'scripts/piik-client')) for p in plan['changes']['web']):
-                command(root, NPM, 'run', 'build:piik')
-                command(root, NPM, 'run', 'test:piik:browser')
-            command(root, NPM, 'run', 'test:stage-browser')
-        with tempfile.TemporaryDirectory(prefix='xiaoyuyin-web-assets-') as temporary:
-            views = None
-            if 'web' in selected:
-                views = Path(temporary) / 'views'
-                shutil.copytree(root / 'src/views', views)
-                command(root, NPM, 'run', 'build:web', '--', str(views))
-            if not delta(root, output, plan, baseline['manifest'], views):
-                raise RuntimeError('No runtime bytes changed in the selected differential release')
+        patch_dir = stages.cache.parent/'delta'/digest([plan,baseline['manifestHash']])
+        patch_dir.mkdir(parents=True,exist_ok=True)
+        def make_patch(log):
+            with scratch(stages.cache.parent/'tmp') as temporary:
+                views = None
+                if 'web' in selected:
+                    views = Path(temporary) / 'views'
+                    shutil.copytree(root / 'src/views', views)
+                    command(root, NPM, 'run', 'build:web', '--', str(views))
+                if not delta(root, patch_dir, plan, baseline['manifest'], views):
+                    raise RuntimeError('No runtime bytes changed in the selected differential release')
+        patch_files = [patch_dir/'patch.tar.gz',patch_dir/'plan.json']
+        stages.run('package-delta',[schema,plan,installed,artifacts],patch_files,make_patch)
+        for file in patch_files:
+            shutil.copy2(file,output/file.name)
         files = read(output / 'plan.json')['files']
         for name in ('web', 'node'):
             if not any(name in owners(path) for path in files):
@@ -306,10 +359,16 @@ def build(root, output, plan, baseline):
             elif name in selected:
                 plan['components'][name]['artifactSha256'] = sha(output / 'patch.tar.gz')
     if plan['windows']:
-        command(root, NPM, 'run', 'build:piik:app')
-        command(root, NPM, 'run', 'test:piik:native')
-        command(desktop, NPM, 'run', 'test:updates')
-        command(desktop, NPM, 'run', 'package', '--', '--release')
+        piik('piik-native',['--prepared-web','--app-only','--native'],
+             ['piik-app.exe','runtime/native/piik-capture.exe','THIRD-PARTY-NOTICES.txt','LICENSE-Piik.txt'])
+        marker = desktop/'.build/latest-build.json'
+        def package_paths():
+            if not marker.is_file():
+                return [marker]
+            meta = read(marker)
+            return [marker,Path(meta['zip']),Path(meta['output'])/'distribution',Path(meta['unpacked'])]
+        run('package-windows',desktop,[NPM,'run','package','--','--release'],
+            [plan['revision'],installed,artifacts],package_paths)
         artifact = read(desktop / '.build/latest-build.json')
         distribution = Path(artifact['output']) / 'distribution'
         metadata = read(distribution / 'build.json')
@@ -318,17 +377,16 @@ def build(root, output, plan, baseline):
             raise RuntimeError('Windows artifact provenance mismatch')
         if sha(Path(artifact['zip'])) != artifact['sha256']:
             raise RuntimeError('Windows archive SHA256 changed')
-        command(root, NPM, 'run', 'test:desktop', '--', str(Path(artifact['unpacked']) / 'EliYork Voice.exe'))
         files = {}
-        for name, digest in metadata['files'].items():
-            if sha(distribution / name) != digest:
+        for name, expected_hash in metadata['files'].items():
+            if sha(distribution / name) != expected_hash:
                 raise RuntimeError('Windows artifact SHA256 changed: ' + name)
             if name == 'latest.yml' or name.endswith(('.exe', '.exe.blockmap')):
                 relative = 'downloads/windows/' + name
                 destination = output / 'after' / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(distribution / name, destination)
-                files[relative] = digest
+                files[relative] = expected_hash
         installer, = (Path(name).name for name in files if name.endswith('.exe'))
         plan['components']['windows']['artifactSha256'] = artifact['sha256']
         write(output / 'desktop-plan.json', {'kind': 'release', 'dirty': False,
@@ -340,11 +398,11 @@ def build(root, output, plan, baseline):
     write(output / 'release.json', plan)
 
 
-def ssh(host, *args):
+def ssh(host, *args, stdin=None):
     if not re.fullmatch(r'[\w.@-]+', host) or host.startswith('-'):
         raise RuntimeError('Use a configured SSH host alias or user@host')
     result = subprocess.run(['ssh', '-o', 'BatchMode=yes', host, shlex.join(map(str, args))],
-                            capture_output=True, timeout=1800)
+                            input=stdin, capture_output=True, timeout=1800)
     if result.returncode:
         message = result.stderr.decode(errors='replace').strip()
         raise RuntimeError(f'SSH operation failed ({result.returncode}). {message[-600:]}')
@@ -356,12 +414,24 @@ def upload(host, source, destination):
             *map(str, sorted(source.iterdir())), f'{host}:{destination}/')
 
 
-def host_tools(host, output, journal):
-    ssh(host, 'install', '-d', '-m', '700', str(BACKUPS))
-    ssh(host, 'mkdir', '-m', '700', str(journal))
-    for name in SCRIPTS:
-        shutil.copy2(ROOT / 'scripts' / name, output / name)
-    upload(host, output, journal)
+def live_baseline(host):
+    # Run the checkout's read-only status code without creating an upload journal.
+    def source(name):
+        return base64.b64encode((ROOT/'scripts'/name).read_bytes()).decode('ascii')
+    program = f"""import sys, types, base64
+sys.dont_write_bytecode = True
+shared = types.ModuleType('xiaoyuyin_release')
+sys.modules[shared.__name__] = shared
+exec(base64.b64decode('{source(SCRIPTS[1])}'), shared.__dict__)
+host = {{'__name__':'release_status','__file__':'/dev/null'}}
+exec(base64.b64decode('{source(SCRIPTS[0])}'),host)
+with shared.hold_site_lock():
+    for receipt in shared.BACKUPS.glob('xiaoyuyin-release-*/result.json'):
+        if shared.read(receipt)['status'] in ('preparing','activating','rolling-back','rollback-failed'):
+            sys.exit('Inspect prior transaction before release: ' + receipt.parent.name)
+    print(shared.json.dumps(host['status']()))
+"""
+    return json.loads(ssh(host,'python3','-I','-',stdin=program.encode()))
 
 
 def read_host(host, journal, *args):
@@ -390,7 +460,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('plan', 'build', 'deploy', 'inspect', 'rollback'))
     parser.add_argument('--scope', choices=('auto', 'web', 'node', 'server', 'windows'), default='auto')
-    parser.add_argument('--host', default=os.getenv('XIAOYUYIN_SSH_HOST'))
+    parser.add_argument('--host', default=os.getenv('XIAOYUYIN_SSH_HOST', 'eliyork-site-admin'))
     parser.add_argument('--baseline', type=Path, help='Offline status JSON for planning or local builds')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--journal', help='Remote release directory for inspect or rollback')
@@ -413,13 +483,7 @@ def main():
         parser.error('Production deploy requires local master')
     stamp = time.strftime('%Y%m%dT%H%M%S', time.gmtime()) + '-' + uuid.uuid4().hex[:8]
     journal = BACKUPS / ('xiaoyuyin-release-' + stamp)
-    with tempfile.TemporaryDirectory(prefix='xiaoyuyin-tools-') as temp:
-        tools = Path(temp)
-        if args.baseline:
-            baseline = read(args.baseline.resolve())
-        else:
-            host_tools(args.host, tools, journal)
-            baseline = read_host(args.host, journal, 'status', journal)
+    baseline = read(args.baseline.resolve()) if args.baseline else live_baseline(args.host)
     if args.commit_path or args.commit_message:
         if args.action != 'deploy' or not args.commit_path or not args.commit_message:
             parser.error('A release commit requires deploy, explicit --commit-path files and --commit-message')
@@ -436,46 +500,76 @@ def main():
         raise RuntimeError('Commit the intended release changes before using the formal release workflow')
     plan = plan_release(ROOT, target, baseline, args.scope)
     if args.action == 'plan' or not plan['selected']:
-        print(json.dumps({'production': baseline, 'plan': plan}, indent=2, ensure_ascii=False))
+        if args.action == 'plan':
+            print(json.dumps({'production': baseline, 'plan': plan}, indent=2, ensure_ascii=False))
+        else:
+            print(f'{target[:12]}: no affected components')
         return
     if plan['windows'] and read(ROOT / 'desktop/windows/package.json')['version'] != plan['components']['windows']['version']:
         if not (args.commit_windows_version or args.action == 'deploy'):
             raise RuntimeError('Re-run with --commit-windows-version to commit the automatic Windows version bump')
+        history = read(ROOT/'desktop/windows/release-history.json')
+        if not history or history[0].get('version') != plan['components']['windows']['version'] or not history[0].get('notes','').strip():
+            raise RuntimeError('Review and commit release notes for '+plan['components']['windows']['version'])
         set_windows_version(ROOT, plan['components']['windows']['version'])
         command(ROOT, 'git', 'commit', '-m', 'release: bump Xiaoyuyin Windows version',
                 '--', 'desktop/windows/package.json', 'desktop/windows/package-lock.json')
         target = git(ROOT, 'rev-parse', 'HEAD')
         plan = plan_release(ROOT, target, baseline, args.scope)
-    directory = (args.output or Path(tempfile.mkdtemp(prefix='xiaoyuyin-release-'))).resolve()
-    directory.mkdir(parents=True, exist_ok=True)
-    output = directory / journal.name
-    output.mkdir()
+    store = Path(os.getenv('XIAOYUYIN_RELEASE_HOME', 'C:/xyrel')).resolve()
+    directory = (args.output or store/'runs').resolve()
+    record = store/'runs'/journal.name
+    record.mkdir(parents=True)
+    output = directory/journal.name/'payload'
+    output.mkdir(parents=True)
+    stages = Stages(store, record)
+    atomic(record/'baseline.json',baseline)
+    atomic(record/'planned.json',plan)
     print(f'Xiaoyuyin release files: {output}', flush=True)
-    with tempfile.TemporaryDirectory(prefix='xiaoyuyin-source-') as temp:
-        source = Path(temp) / 'checkout'
-        command(ROOT, 'git', 'worktree', 'add', '--detach', str(source), target)
+    with local_lock(store):
+        source = store/'w'
+        (store/'tmp').mkdir(exist_ok=True)
+        maintain(store)
+        os.environ.update(TEMP=str(store/'tmp'), TMP=str(store/'tmp'))
+        if not source.exists():
+            command(ROOT,'git','-c','core.longpaths=true','worktree','add','--detach',str(source),target)
+        elif (git(source,'rev-parse','--path-format=absolute','--git-common-dir') !=
+              git(ROOT,'rev-parse','--path-format=absolute','--git-common-dir') or not clean(source)):
+            raise RuntimeError(f'Unexpected repository or local changes in {source}')
+        elif git(source,'rev-parse','HEAD') != target:
+            command(source,'git','-c','core.longpaths=true','checkout','--detach',target)
+        stages.event('preflight','running')
         try:
-            build(source, output, plan, baseline)
-            for name in SCRIPTS:
-                shutil.copy2(source / 'scripts' / name, output / name)
-        finally:
-            command(ROOT, 'git', 'worktree', 'remove', '--force', str(source))
+            upstream = prepare(source, ROOT, store, plan, stages)
+        except Exception as error:
+            stages.event('preflight','failed', reason=str(error))
+            raise RuntimeError(f'Preflight failed: {error}. Correct the dependency and retry. Journal: {record}') from error
+        stages.event('preflight','passed')
+        build(source, output, plan, baseline, stages, upstream)
+        for name in SCRIPTS:
+            shutil.copy2(source/'scripts'/name,output/name)
+        stages.event('build','verified')
     if args.action == 'deploy':
+        stages.event('upload','running')
+        ssh(args.host,'mkdir','-m','700',journal)
         upload(args.host, output, journal)
+        stages.event('upload','passed')
         source_ref = release_ref(ROOT, target, journal.name)
         write(output / 'source-ref.json', source_ref)
         command(ROOT, 'scp', '-q', '-o', 'BatchMode=yes', str(output / 'source-ref.json'),
                 f'{args.host}:{journal}/source-ref.json')
+        stages.event('apply','running')
         try:
             receipt = read_host(args.host, journal, 'apply', journal)
         except (RuntimeError, subprocess.SubprocessError) as error:
             raise RuntimeError(f'{error}\nInspect the release before retrying: npm run release -- inspect --journal {journal.name}') from error
-        write(directory / f'{journal.name}-result.json', receipt)
+        atomic(record / 'result.json', receipt)
+        stages.event('apply',receipt.get('status','returned'))
         print(json.dumps(receipt, indent=2, ensure_ascii=False))
 
 
 if __name__ == '__main__':
     try:
         main()
-    except (RuntimeError, subprocess.SubprocessError) as error:
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

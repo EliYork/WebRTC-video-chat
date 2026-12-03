@@ -82,11 +82,11 @@ class Planning(unittest.TestCase):
         for name in ('node', 'media', 'windows'):
             self.assertEqual(plan['components'][name], self.baseline['manifest']['components'][name])
         # Exercise actual TAR inventory and stamping. Put release scripts outside fixture Git.
-        output = self.root / 'output'
-        output.mkdir()
+        output = Path(self.enterContext(tempfile.TemporaryDirectory()))
         with patch.object(local, 'command') as stamp:
             self.assertTrue(local.delta(self.root, output, plan, self.baseline['manifest']))
-        stamp.assert_called_once()
+        stamp.assert_not_called()
+        self.assertEqual(read(output/'plan.json')['kind'],'release')
         with tarfile.open(output / 'patch.tar.gz') as archive:
             self.assertEqual(archive.getnames(), ['src/views/index.ejs'])
         self.assertEqual(read(output / 'plan.json')['files']['src/views/index.ejs']['new'],
@@ -101,7 +101,7 @@ class Planning(unittest.TestCase):
         self.assertEqual(result['strategy'], 'none')
 
     def test_media_uses_full_server_without_windows_rebuild(self):
-        self.file('scripts/piik-go-overlay.mjs', 'new Go overlay')
+        self.file('scripts/piik-production.config.cjs', 'new media configuration')
         self.assertEqual(self.plan()['selected'], ['media', 'node', 'web'])
 
     def test_shared_protocol_source_expands_scope(self):

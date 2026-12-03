@@ -113,6 +113,11 @@ void ConfigureCodec(`);
     // Reuse upstream SDK discovery, compiler, libraries and checks unchanged.
     const quote = path => `'${path.replaceAll("'", "''")}'`;
     let script = readFileSync(join(native, 'build.ps1'), 'utf8').replaceAll('\r\n', '\n');
+    if (process.env.XY_NATIVE_TOOLCHAIN_READY === '1') {
+        // Release preflight has compiled and linked with these filesystem-discovered SDK paths.
+        script = editOnce(script, "$toolsEnvironment = & cmd.exe /d /s /c ('call \"{0}\" -arch=x64 -host_arch=x64 >nul && set VCToolsInstallDir' -f $developerCommand)", "$toolsEnvironment = @('VCToolsInstallDir=' + $env:VCToolsInstallDir)");
+        script = editOnce(script, "('call \"{0}\" -arch=x64 -host_arch=x64 >nul && {1}' -f $developerCommand,$command)", "$command");
+    }
     const edits = [
         ['$helperDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path', `$helperDirectory = ${quote(native)}`],
         ["$source = Join-Path $helperDirectory ($name + '.cpp')", `$source = if ($name -eq 'audio_applications') { ${quote(join(import.meta.dirname, 'piik-share/audio-applications.cpp'))} } else { Join-Path ${quote(directory)} ($name + '.cpp') }`],
