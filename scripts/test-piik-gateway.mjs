@@ -61,7 +61,16 @@ try {
         c = socket('charlie', 'game'),
         outsider = socket('outsider');
     await assert.rejects(gateway.request(a, { action: 'publish', routeMode: 'server', quality: protocol.DEFAULT_QUALITY_SETTINGS }), /invalid-route-mode/);
-    await assert.rejects(gateway.request(a, { action: 'publish', routeMode: 'auto', quality: protocol.DEFAULT_QUALITY_SETTINGS }), /服务器转发暂不可用/);
+    if (process.env.PIIK_GATEWAY_TEST_SFU === 'true') {
+        const forwarding = socket('forwarding-probe', 'forwarding-probe');
+        const share = await gateway.request(forwarding, {
+            action: 'publish', routeMode: 'auto', quality: protocol.DEFAULT_QUALITY_SETTINGS,
+        });
+        assert.ok(share.shareId);
+        await gateway.request(forwarding, { action: 'stop' });
+    } else {
+        await assert.rejects(gateway.request(a, { action: 'publish', routeMode: 'auto', quality: protocol.DEFAULT_QUALITY_SETTINGS }), /服务器转发暂不可用/);
+    }
     const published = await gateway.request(a, {
         action: 'publish',
         quality: protocol.DEFAULT_QUALITY_SETTINGS,

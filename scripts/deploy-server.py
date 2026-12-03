@@ -232,7 +232,9 @@ def prepare(directory, archive_path, expected):
         test = stage / 'scripts/candidate-gateway.mjs'
         test.write_text(text)
         with (directory / 'candidate-gateway.log').open('w') as log:
-            subprocess.run(['node', str(test)], cwd=stage, stdout=log, stderr=subprocess.STDOUT, check=True)
+            test_env = {**os.environ, 'PIIK_GATEWAY_TEST_SFU': 'true' if go_env['SFU_UDP_PORT'] else 'false'}
+            subprocess.run(['node', str(test)], cwd=stage, env=test_env,
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
         assert go.poll() is None and node.poll() is None, 'candidate process exited'
         usage = {}
         for name, child in [('go', go), ('node', node)]:
