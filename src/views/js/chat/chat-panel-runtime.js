@@ -70,6 +70,7 @@
         let destroyed = false;
         let currentRoomId;
         let roomRevision = 0;
+        const roomDrafts = new Map();
         let draftRevision = 0;
         let focusRevision = 0;
         let sending = false;
@@ -373,6 +374,14 @@
                 return false;
             }
 
+            if (currentRoomId) {
+                if (refs.input.value) roomDrafts.set(currentRoomId, { value: refs.input.value, revision: draftRevision });
+                else roomDrafts.delete(currentRoomId);
+            }
+            const draft = roomDrafts.get(roomId);
+            refs.input.value = draft?.value || '';
+            draftRevision++;
+            composing = false;
             currentRoomId = roomId;
             historyError = undefined;
             persistenceStatus = undefined;
@@ -443,6 +452,9 @@
 
             try {
                 const result = await transport.sendMessage({ content, roomId, senderName });
+                const stored = roomDrafts.get(roomId);
+                if (currentRoomId !== roomId && stored?.revision === submittedDraftRevision && stored.value === submittedValue)
+                    roomDrafts.delete(roomId);
                 if (
                     !assertActive() ||
                     revision !== roomRevision ||

@@ -30,7 +30,7 @@ function fixture(filePath) {
         delete socket.owner;
     };
     const save = (socket, historyKey, started, options = {}) => relay.checkpoint(socket, {
-        historyKey, voiceSessionGeneration: socket.owner.voiceSessionGeneration, sentAt: now(), final: options.final,
+        historyKey, voiceSessionGeneration: socket.owner.voiceSessionGeneration, sentAt: options.sentAt ?? now(), final: options.final,
         report: {
             网页版本: '1.0.7',
             网页构建: 'abcdef1',
@@ -48,6 +48,20 @@ function fixture(filePath) {
     });
     return { history, member, leave, save, now, advance: amount => { time += amount; } };
 }
+
+test('call end uses the owner clock when the server is behind', async () => {
+    const f = fixture();
+    try {
+        const socket = f.member('a', 1);
+        const started = f.now() + 1223;
+        f.save(socket, keyA, started, { sentAt: started });
+        f.advance(1000);
+        f.leave(socket);
+        assert.equal(f.history.collect({}, keyA).records[0].结束时间, stamp(started + 1000));
+    } finally {
+        await f.history.close();
+    }
+});
 
 const event = (time, type, content = {}) => ({ 时间: stamp(time), 类型: type, 内容: content });
 

@@ -125,9 +125,14 @@ export function createVoiceDiagnosticsHistory({ filePath, now = Date.now, logger
         采样: samples,
         事件: events,
     });
+    const endTime = (call) => {
+        const end = call.ended - (call.clockOffset ?? 0);
+        const corrected = Number.isFinite(new Date(end).getTime()) ? end : call.ended;
+        return iso(Math.max(Date.parse(call.started) || 0, corrected));
+    };
     const exportCall = (call) => ({
         开始时间: call.started,
-        ...(call.ended ? { 结束时间: iso(call.ended) } : {}),
+        ...(call.ended ? { 结束时间: endTime(call) } : {}),
         状态: call.status,
         ...(call.truncated ? { 记录截断: true } : {}),
         本机: exportSource(call.sources.find(source => source.id === 'self') || { events: [], samples: [] }),
@@ -150,6 +155,8 @@ export function createVoiceDiagnosticsHistory({ filePath, now = Date.now, logger
             const sourceId = hash(JSON.stringify([socket.id, owner.voiceSessionGeneration]));
             const profile = summarizeDiagnosticProfile(report);
             const clockOffset = Number.isFinite(payload.sentAt) ? time - payload.sentAt : undefined;
+            // Keep archive retention on server time and express exported call times on the owner clock.
+            if (self && clockOffset !== undefined && Number.isFinite(new Date(payload.sentAt).getTime())) self.call.clockOffset ??= clockOffset;
             const written = new Set();
             for (const { member, owner: participant } of [{ member: socket, owner }, ...members]) {
                 const binding = member === socket ? self : active.get(member);

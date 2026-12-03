@@ -1,3 +1,4 @@
+const { createRoomPanel } = require('./room-panel.cjs');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const creditLinks = new Set([
@@ -15,10 +16,8 @@ const creditLinks = new Set([
     'https://github.com/electron/electron',
 ]);
 function createPanels({
-    BrowserWindow,
     ipcMain,
     window,
-    screen,
     hidden = false,
     log,
     preferences,
@@ -98,69 +97,9 @@ function createPanels({
             throw Error('Unknown settings action');
         if (entry.updates) await entry.updates[action]();
     });
-    function create(state, modal = false) {
-        const parent = modal ? (aboutEntry?.win || window()) : window();
-        const bounds =
-            parent && !parent.isDestroyed() ? parent.getBounds() : null;
-        const work = bounds && screen.getDisplayMatching(bounds).workArea;
-        const width = Math.min(
-            state.kind === 'about' ? 560 : 480,
-            work?.width || 560
-        );
-        const height = Math.min(
-            state.kind === 'about'
-                ? 790
-                : state.kind === 'close-choice'
-                  ? 470
-                  : 350,
-            work?.height || 650
-        );
-        const position = bounds && {
-            x: Math.max(
-                work.x,
-                Math.min(
-                    bounds.x + Math.round((bounds.width - width) / 2),
-                    work.x + work.width - width
-                )
-            ),
-            y: Math.max(
-                work.y,
-                Math.min(
-                    bounds.y + Math.round((bounds.height - height) / 2),
-                    work.y + work.height - height
-                )
-            ),
-        };
-        const win = new BrowserWindow({
-            icon: join(__dirname, 'assets/app.png'),
-            // A startup failure must not reveal the still-hidden main window
-            // behind its local error dialog.
-            ...(parent && !parent.isDestroyed() && parent.isVisible() ? { parent, modal } : {}),
-            ...position,
-            width,
-            height,
-            minWidth: Math.min(width, 420),
-            minHeight: Math.min(height, 330),
-            title: state.kind === 'about' ? '关于与更新' : state.title,
-            frame: false,
-            show: false,
-            resizable: state.kind === 'about',
-            autoHideMenuBar: true,
-            backgroundColor: '#fbf7f9',
-            webPreferences: {
-                preload: join(__dirname, 'panel-preload.cjs'),
-                contextIsolation: true,
-                sandbox: true,
-                nodeIntegration: false,
-                // Hidden automation must keep its own renderer responsive.
-                backgroundThrottling: !hidden,
-                offscreen: hidden,
-            },
-        });
-        win.removeMenu();
+    function create(state) {
+        const win = createRoomPanel(window(), 'panel-preload.cjs', hidden);
         win.webContents.setAudioMuted(true);
-        win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-        win.webContents.on('will-navigate', (event) => event.preventDefault());
         const id = win.webContents.id;
         const entry = {
             win,
@@ -205,6 +144,7 @@ function createPanels({
     }
     return {
         async about(info, updates) {
+            if (confirmation) return confirmation.ready;
             if (
                 aboutEntry &&
                 !aboutEntry.closing &&
@@ -213,8 +153,7 @@ function createPanels({
                 aboutEntry.state.info = info;
                 send(aboutEntry);
                 if (!hidden) {
-                    aboutEntry.win.restore();
-                    aboutEntry.win.focus();
+                    aboutEntry.win.show();
                 }
                 return aboutEntry.ready;
             }
@@ -236,7 +175,7 @@ function createPanels({
         async confirm(options) {
             // Do not stack confirmations or reuse one answer across different actions.
             if (confirmation) return { response: 1 };
-            const entry = create({ kind: 'confirm', ...options }, true);
+            const entry = create({ kind: 'confirm', ...options });
             confirmation = entry;
             try {
                 const answer = new Promise((resolve) => {
@@ -251,8 +190,7 @@ function createPanels({
         async chooseClose(options) {
             if (confirmation) return { action: 'cancel', remember: false };
             const entry = create(
-                { kind: 'close-choice', title: '关闭窗口', ...options },
-                true
+                { kind: 'close-choice', title: '关闭窗口', ...options }
             );
             confirmation = entry;
             try {

@@ -61,12 +61,14 @@ function render(state) {
     const history = $('#release-history');
     if (!history.dataset.ready) {
         for (const entry of info.history || []) {
-            const row = document.createElement('details');
-            const summary = document.createElement('summary');
+            const row = document.createElement('article');
+            const summary = document.createElement('h3');
             summary.textContent = entry.version;
             const notes = document.createElement('p');
             notes.textContent = entry.notes;
-            row.append(summary, notes);
+            const date = document.createElement('time');
+            date.dateTime = date.textContent = entry.date || '';
+            row.append(summary, date, notes);
             history.append(row);
         }
         history.dataset.ready = 'true';
@@ -240,6 +242,10 @@ async function action(value, payload) {
     }
 }
 $('#close').addEventListener('click', () => void action('close'));
+const journal = $('#journal');
+$('#open-journal').addEventListener('click', () => journal.showModal());
+$('#back-from-journal').addEventListener('click', () => journal.close());
+journal.addEventListener('close', () => $('#open-journal').focus());
 $('#project-credits').addEventListener('click', (event) => {
     const link = event.target.closest('a[href]');
     if (!link) return;
@@ -297,7 +303,7 @@ $('#update-mode').addEventListener('change', async () => {
     }
 });
 document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' && !journal.open) {
         event.preventDefault();
         void action('close');
     }

@@ -207,6 +207,37 @@
                 session.结束原因 = '页面关闭或中断（结束时间为最后记录）';
             }
         } catch { storageState = '不可用'; }
+        // Local observations of active share edges. They are never used as a device-wide limit.
+        const uplinkKey = 'voice-share-uplink-observations-v1';
+        let lastUplinkObservation = 0;
+        const readUplink = () => {
+            try {
+                const saved = JSON.parse(storage?.getItem(uplinkKey) || '[]');
+                const cutoff = Date.now() - 7 * 86400000;
+                return Array.isArray(saved) ? saved.filter(row => row?.time >= cutoff && row.time <= Date.now()).slice(-360) : [];
+            } catch { return []; }
+        };
+        const observeUplink = snapshot => {
+            const time = Date.now();
+            if (time >= lastUplinkObservation && time - lastUplinkObservation < 60000) return;
+            const edges = [];
+            for (const share of snapshot?.共享 || []) {
+                if (share.角色 !== '共享者') continue;
+                for (const edge of share.连接 || []) {
+                    if (edge.连接状态 !== 'connected' || !['Piik P2P', 'Piik SFU'].includes(edge.路径)) continue;
+                    for (const video of edge.视频流 || []) {
+                        if (video.方向 !== '发送' || video.统计状态 !== '已采样' || !(video.码率_Mbps > 0)) continue;
+                        edges.push({ 路径: edge.路径, ...pick(video, ['码率_Mbps', '码率口径', '原生边缘估计发送预算_kbps',
+                            '本端连接估计可用上行_Mbps', '往返延迟_ms', '抖动_ms', '区间丢包率_%', '实际帧率']) });
+                    }
+                }
+            }
+            if (!edges.length) return;
+            lastUplinkObservation = time;
+            try {
+                storage?.setItem(uplinkKey, JSON.stringify([...readUplink().slice(-359), { time, edges }]));
+            } catch { /* A full or unavailable store must not affect the call. */ }
+        };
         let historyKey;
         if (history && global.crypto?.getRandomValues) {
             try { historyKey = storage?.getItem(HISTORY_KEY); } catch { /* Private browser storage may be unavailable. */ }
@@ -406,6 +437,7 @@
                                 reason: 'decoded-frames-resumed', 区间解码帧率: latest.判定解码帧率 });
                         }
                     }
+                    observeUplink(snapshot);
                     owned.当前状态 = snapshot;
                     if (snapshot?.脱敏截断) owned.脱敏截断 = true;
                     owned.采样总数++;
@@ -679,7 +711,11 @@
             dialog.showModal();
         };
         const getLogs = () => ({ sessions: sessions.map(structuredCopy), currentIndex: sessions.indexOf(current), storageState });
-        const clearLogs = () => { sessions = current ? [current] : []; persist(); notifyLogs(); };
+        const clearLogs = () => {
+            sessions = current ? [current] : [];
+            try { storage?.setItem(uplinkKey, '[]'); } catch { /* Storage may be unavailable. */ }
+            persist(); notifyLogs();
+        };
         return {
             start, end, record, observe, sample, report, collectCombined, copyCombined,
             beginShare, endShare, observeShare,
@@ -689,7 +725,7 @@
             showLogs: (options = {}) => global.VoicePlayerEvents?.show({
                 getLogs,
                 subscribe(listener) { logListeners.add(listener); return () => logListeners.delete(listener); },
-                showRaw: () => showText(JSON.stringify({ ...versionInfo(), 存储状态: storageState, 通话: sessions }, null, 2)),
+                showRaw: () => showText(JSON.stringify({ ...versionInfo(), 存储状态: storageState, 通话: sessions, 共享上行观测: readUplink() }, null, 2)),
                 copySession: (button, feedback, selected) => copyCombined(button, feedback, selected),
                 clearLogs,
                 ...options,

@@ -17,8 +17,9 @@ const { isAbsolute, join } = require('node:path');
 const { mkdirSync, writeFileSync, readFileSync } = require('node:fs');
 const { createRefresh, isRefreshKey } = require('./refresh.cjs');
 const { createAbout } = require('./about.cjs');
+const { createRoomPanel } = require('./room-panel.cjs');
 const { createPanels } = require('./panels.cjs');
-const { createWindowPreferences } = require('./window-preferences.cjs');
+const { createWindowPreferences, visibleBounds } = require('./window-preferences.cjs');
 const { createWindowLifecycle } = require('./window-lifecycle.cjs');
 const { createWindowStartup } = require('./window-startup.cjs');
 const { openRoom } = require('./startup-recovery.cjs');
@@ -214,25 +215,7 @@ async function chooseSource(request, callback) {
         openingPicker = false;
     }
     if (!current()) return callback({});
-    const window = new BrowserWindow({
-        icon: join(__dirname, 'assets/app.png'),
-        parent: mainWindow,
-        modal: true,
-        width: 760,
-        height: 680,
-        minWidth: 580,
-        minHeight: 480,
-        frame: false,
-        show: false,
-        backgroundColor: '#fbf7f9',
-        autoHideMenuBar: true,
-        webPreferences: {
-            preload: join(__dirname, 'picker-preload.cjs'),
-            contextIsolation: true,
-            sandbox: true,
-            nodeIntegration: false,
-        },
-    });
+    const window = createRoomPanel(mainWindow, 'picker-preload.cjs', smoke);
     picker = window;
     let answered = false;
     const selected = (event, selection) => {
@@ -253,8 +236,11 @@ async function chooseSource(request, callback) {
         });
         window.close();
     };
+    const cancel = event => { if (event.sender === window.webContents) window.close(); };
+    ipcMain.on('pick-cancel', cancel);
     ipcMain.on('pick-source', selected);
     window.on('closed', () => {
+        ipcMain.off('pick-cancel', cancel);
         ipcMain.off('pick-source', selected);
         picker = null;
         if (!answered) callback({});
@@ -347,16 +333,17 @@ else {
                     });
                 }
             );
+            const geometry = windowPreferences.getGeometry();
+            const bounds = visibleBounds(geometry, screen);
             mainWindow = new BrowserWindow({
                 icon: join(__dirname, 'assets/app.png'),
                 title: app.getName(),
                 titleBarStyle: 'hidden',
                 titleBarOverlay: { color: '#f4ebf0', symbolColor: '#49333f', height: 40 },
                 autoHideMenuBar: true,
-                width: 1440,
-                height: 940,
-                minWidth: 800,
-                minHeight: 600,
+                ...bounds,
+                minWidth: Math.min(800, bounds.width),
+                minHeight: Math.min(600, bounds.height),
                 show: false,
                 backgroundColor: '#fbf7f9',
                 webPreferences: {
@@ -369,6 +356,24 @@ else {
                 },
             });
             mainWindow.webContents.setAudioMuted(smoke);
+            if (geometry?.maximized === true) mainWindow.maximize();
+            const remember = () => windowPreferences.rememberWindow(mainWindow);
+            for (const event of ['moved', 'resized', 'maximize', 'unmaximize', 'close']) mainWindow.on(event, remember);
+            const recoverPosition = () => {
+                if (mainWindow.isDestroyed() || mainWindow.isFullScreen() || mainWindow.isMaximized() || mainWindow.isMinimized()) return;
+                const current = mainWindow.getNormalBounds();
+                const next = visibleBounds(current, screen);
+                const area = screen.getDisplayMatching(current).workArea;
+                mainWindow.setMinimumSize(Math.min(800, area.width), Math.min(600, area.height));
+                if (Object.keys(next).some(key => current[key] !== next[key])) mainWindow.setBounds(next);
+            };
+            screen.on('display-removed', recoverPosition);
+            screen.on('display-metrics-changed', recoverPosition);
+            mainWindow.on('restore', recoverPosition);
+            mainWindow.once('closed', () => {
+                screen.off('display-removed', recoverPosition);
+                screen.off('display-metrics-changed', recoverPosition);
+            });
             const makeStartup = () => {
                 windowStartup?.dispose();
                 windowStartup = createWindowStartup({
@@ -761,7 +766,9 @@ else {
             if (quitting) return;
             windowStartup?.dispose();
             log(error.stack);
-            if (!smoke && panels) await panels.confirm({
+            if (!smoke && (!mainWindow || mainWindow.isDestroyed())) {
+                require('electron').dialog.showErrorBox('晓语音启动失败', '请重新打开客户端。');
+            } else if (!smoke && panels) await panels.confirm({
                 title: `暂时无法打开${app.getName()}`,
                 detail: '请检查网络后重新打开客户端。原有设置会保留；详细原因已记录在本地日志中。',
                 accept: '关闭客户端', cancel: '关闭',

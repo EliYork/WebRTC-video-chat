@@ -12,6 +12,7 @@ module.exports = {
         'about.cjs',
         'release-history.json',
         'panels.cjs',
+        'room-panel.cjs',
         'panel-preload.cjs',
         'panel-renderer.cjs',
         'panel.html',

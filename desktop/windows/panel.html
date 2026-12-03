@@ -75,6 +75,7 @@
                     ><button id="secondary" class="secondary" hidden>
                         取消下载
                     </button>
+                    <button id="open-journal" class="secondary" aria-haspopup="dialog">更新日记</button>
                 </div>
                 <p id="feedback" hidden role="status"></p>
                 <p id="checked-at" class="meta"></p>
@@ -85,7 +86,7 @@
                 role="status"
                 aria-live="polite"
             ></p>
-            <section id="release-history" class="window-preferences"><h2>历史更新</h2></section>
+
             <section id="update-preferences" class="window-preferences" hidden>
                 <label for="update-mode">自动更新</label>
                 <select id="update-mode" aria-describedby="update-mode-detail">
@@ -136,6 +137,10 @@
             </details>
 
         </main>
+        <dialog id="journal" aria-labelledby="journal-title">
+            <header><h2 id="journal-title">更新日记</h2><button id="back-from-journal" autofocus>返回设置</button></header>
+            <div id="release-history"></div>
+        </dialog>
         <main id="close-choice" hidden>
             <h1>关闭窗口后…</h1>
             <p class="choice-description">

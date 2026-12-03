@@ -100,10 +100,14 @@ window.addEventListener('DOMContentLoaded', () => {
     const menu = document.createElement('button');
     menu.type = 'button';
     menu.className = 'desktop-menu';
-    menu.title = '客户端设置';
+    menu.title = '客户端设置（右键打开应用菜单）';
     menu.setAttribute('aria-label', '客户端设置');
     menu.textContent = '⚙ 设置';
-    menu.addEventListener('click', () => ipcRenderer.invoke('voice:menu').catch(() => {}));
+    menu.addEventListener('click', () => ipcRenderer.invoke('voice:update-toolbar-action', 'about').catch(() => {}));
+    menu.addEventListener('contextmenu', event => {
+        event.preventDefault();
+        void ipcRenderer.invoke('voice:menu').catch(() => {});
+    });
     const actions = header.querySelector('.workspace-actions');
     if (actions) actions.append(menu);
     else header.append(menu);

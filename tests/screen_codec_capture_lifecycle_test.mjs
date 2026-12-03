@@ -30,7 +30,7 @@ function fixture() {
             signal.addEventListener('abort', () => resolve({ primary: 'vp8', reason: 'cancelled' }), { once: true });
         });
     } };
-    const context = vm.createContext({ window, AbortController, usingPiik: false,
+    const context = vm.createContext({ writeJsonStorage() {}, window, AbortController, usingPiik: false,
         console: { warn() {}, info() {} },
         mediaOperationController: controller,
         voiceMediaLifecycle: window.VoiceMediaLifecycle,

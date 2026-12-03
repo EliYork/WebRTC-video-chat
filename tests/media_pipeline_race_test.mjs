@@ -265,7 +265,7 @@ for (const type of ['microphone', 'camera']) {
         const switchDevice = () => ++calls === 1 ? pending.promise : Promise.resolve(true);
         const window = {};
         vm.runInNewContext(readFileSync(new URL('../src/views/js/voice/voice-audio-settings-controller.js', import.meta.url), 'utf8'), { window });
-        const context = vm.createContext({
+        const context = vm.createContext({ safeStorageSet() {},
             mediaOperationController: controller,
             currentPeer: { destroyed: false },
             voiceDeviceRuntime: { setSelected: (_, id) => selected.push(id) },

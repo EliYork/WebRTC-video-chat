@@ -137,7 +137,7 @@ test('capture picker serializes source discovery and cleans up a failed load', a
         desktopCapturer: { getSources: () => new Promise(resolve => { releaseSources = resolve; }) },
         webContents: { fromFrame: () => owner.webContents },
         owned: contents => contents === owner.webContents,
-        BrowserWindow: class extends EventEmitter {
+        createRoomPanel: () => new class extends EventEmitter {
             constructor() { super(); opened++; }
             isDestroyed() { return Boolean(this.destroyed); }
             async loadFile() { throw Error('test load failed'); }

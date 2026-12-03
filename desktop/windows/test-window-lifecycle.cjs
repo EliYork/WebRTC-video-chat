@@ -103,9 +103,7 @@ app.whenReady()
             isQuitting: () => quitting,
         });
         const prompt = () =>
-            BrowserWindow.getAllWindows().find(
-                (w) => w !== win && w.getTitle() === '关闭窗口'
-            );
+            win.contentView.children.at(-1);
         // Real BrowserWindow close -> owned local prompt -> actual preload/IPC.
         win.close();
         await until(() =>
@@ -129,7 +127,7 @@ app.whenReady()
         await choice.webContents.executeJavaScript(
             `document.querySelector('#remember-close').checked=true;document.querySelector('#close-choice-cancel').click()`
         );
-        await until(() => choice.isDestroyed());
+        await until(() => !win.contentView.children.includes(choice));
         assert.equal(preferences.snapshot().closeBehavior, 'ask');
         assert.equal(quitting, false);
         win.close();

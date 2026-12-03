@@ -940,7 +940,7 @@ test('late acceptance cannot overwrite a newer save status or leak storage error
     const status=f.root.querySelector('.chat-panel-status'); assert.equal(status.hidden,true);
     f.input.value='second'; f.form.dispatchEvent(new FakeEvent('submit'));
     f.runtime.setRoom('game'); finish({ok:true,persistence:{state:'failed',revision:5}}); await flush();
-    assert.equal(status.textContent,'正在同步聊天记录…'); assert.equal(f.input.value,'second'); f.runtime.destroy();
+    assert.equal(status.textContent,'正在同步聊天记录…'); assert.equal(f.input.value,''); f.runtime.destroy();
 });
 
 test('room switches are isolated, same-room set is idempotent, and stale events are rejected', () => {
@@ -1727,4 +1727,18 @@ test('page online starts a disconnected socket without prematurely issuing or bu
     assert.equal(f.input.value, 'draft pending socket connect');
     assert.equal(f.socket.emitted.filter(event => event.name === 'chat:join').length, 1);
     f.runtime.destroy();
+});
+
+test('switching channels keeps unsent text with its recipient room', () => {
+    const f = createRuntimeFixture();
+    f.runtime.init();
+    f.runtime.setRoom('lobby');
+    f.input.value = 'lobby only';
+    f.runtime.setRoom('game');
+    assert.equal(f.input.value, '');
+    f.input.value = 'game only';
+    f.runtime.setRoom('lobby');
+    assert.equal(f.input.value, 'lobby only');
+    f.runtime.setRoom('game');
+    assert.equal(f.input.value, 'game only');
 });

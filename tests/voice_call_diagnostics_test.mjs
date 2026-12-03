@@ -528,3 +528,17 @@ test('a current audio stats timeout still reports failure and permits the next s
     const recovered = await f.runtime.sample(); assert.equal(recovered.连接[0].状态, undefined);
     assert.equal(recovered.连接[0].路径, 'P2P'); f.runtime.destroy();
 });
+test('local uplink observations retain only fresh sending edges and clear with call logs', async () => {
+    const key = 'voice-share-uplink-observations-v1';
+    const video = { 方向: '发送', 统计状态: '已采样', 码率_Mbps: 0.36, 原生边缘估计发送预算_kbps: 106.47 };
+    const edge = { 路径: 'Piik P2P', 连接状态: 'connected', 视频流: [video, { ...video, 统计状态: '数据过期' }] };
+    const f = fixture({ shares: [{ 角色: '共享者', 连接: [edge] }, { 角色: '观看者', 连接: [edge] }] });
+    f.runtime.start(); await flush();
+    await f.runtime.sample();
+    const saved = JSON.parse(f.saved.get(key));
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0].edges, [{ 路径: 'Piik P2P', 码率_Mbps: 0.36, 原生边缘估计发送预算_kbps: 106.47 }]);
+    f.runtime.clearLogs();
+    assert.deepEqual(JSON.parse(f.saved.get(key)), []);
+    f.runtime.destroy();
+});

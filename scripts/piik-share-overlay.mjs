@@ -225,7 +225,7 @@ func (source *Source) RateControlled(layer int32) bool {
 \tif controlledLayerCeiling(transport.Output.Receiver(), 1) > 0 {
 \t\t// The adaptive encoder's ceiling describes its capability. Use the
 \t\t// connection's current estimate to bound each step of recovery.
-\t\tdesired = min(desired, capacity + max(capacity/2, config.ProbeMinBps))
+\t\tdesired = min(desired, capacity + capacity/2)
 \t\tif desired <= usage {
 \t\t\treturn
 \t\t}
@@ -236,24 +236,31 @@ func (source *Source) RateControlled(layer int32) bool {
     ]);
     patch('internal/media/forwarding/recovery_test.go', [
         ['"github.com/livekit/livekit-server/pkg/sfu"', '"github.com/livekit/livekit-server/pkg/sfu"\n\t"github.com/livekit/livekit-server/pkg/sfu/ccutils"'],
-        ['"encoded-frame-bursts", "raw-forwarding"', '"encoded-frame-bursts", "raw-forwarding", "adaptive-native-ceiling", "adaptive-native-high-rtt"'],
+        ['"encoded-frame-bursts", "raw-forwarding"', '"encoded-frame-bursts", "raw-forwarding", "adaptive-native-ceiling", "adaptive-native-high-rtt", "adaptive-native-deep-drop"'],
         ['raw := scenario == "raw-forwarding"', `raw := scenario == "raw-forwarding"
 \thighRTT := scenario == "adaptive-native-high-rtt"
-\tadaptive := scenario == "adaptive-native-ceiling" || highRTT`],
+\tdeepDrop := scenario == "adaptive-native-deep-drop"
+\tadaptive := scenario == "adaptive-native-ceiling" || highRTT || deepDrop`],
         ['\tif bursts {\n\t\t// Average', `\tif adaptive {
 \t\tduration, recoveredAt = 36*time.Second, 29*time.Second
 \t\tlowBitrate, highBitrate, recoveredBitrate = 750_000, 3_000_000, 2_000_000
 \t}
-\tif highRTT {
+\tif highRTT || deepDrop {
 \t\tduration, recoveredAt = 54*time.Second, 47*time.Second
 \t}
 \tif bursts {
 \t\t// Average`],
+        ['if recoverLowest {\n\t\t\t\tcapacity = 120_000', 'if recoverLowest || deepDrop {\n\t\t\t\tcapacity = 120_000'],
+        ['if recoverLowest && elapsed >= 12', 'if (recoverLowest || deepDrop) && elapsed >= 12'],
         ['router, err := vnet.NewRouter(&vnet.RouterConfig{CIDR: "10.0.0.0/24", MinDelay: 20 * time.Millisecond, LoggerFactory: log})', `oneWayDelay := 20 * time.Millisecond
 \tif highRTT {
 \t\toneWayDelay = 140 * time.Millisecond
 \t}
 \trouter, err := vnet.NewRouter(&vnet.RouterConfig{CIDR: "10.0.0.0/24", MinDelay: oneWayDelay, LoggerFactory: log})`],
+        ['if !bursts && (!dormant', `if deepDrop && minimum > 200_000 {
+\t\tt.Fatalf("deep-drop fixture did not reach a low send budget: %d", minimum)
+\t}
+\tif !bursts && (!dormant`],
         ['source, err := NewEncodedSource(SourceOptions{ID: "recovery"', `originalCeiling := uint32(highBitrate)
 \tif adaptive {
 \t\toriginalCeiling = 50_000_000
@@ -272,7 +279,7 @@ func (source *Source) RateControlled(layer int32) bool {
         ['\t\t\ttransport.mu.Lock()\n\t\t\tt.Logf(', `\t\t\ttransport.mu.Lock()
 \t\t\tif adaptive && transport.probe.Id != ccutils.ProbeClusterIdInvalid {
 \t\t\t\tgoal := transport.probe.Goal
-\t\t\t\tif goal.DesiredBps > goal.AvailableBandwidthBps + max(goal.AvailableBandwidthBps / 2, 200_000) {
+\t\t\t\tif goal.DesiredBps > goal.AvailableBandwidthBps + goal.AvailableBandwidthBps / 2 {
 \t\t\t\t\ttransport.mu.Unlock()
 \t\t\t\t\tt.Fatalf("adaptive probe requested %d bps at an estimate of %d bps", goal.DesiredBps, goal.AvailableBandwidthBps)
 \t\t\t\t}

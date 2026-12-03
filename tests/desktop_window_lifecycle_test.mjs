@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createWindowPreferences } from '../desktop/windows/window-preferences.cjs';
+import { createWindowPreferences, visibleBounds } from '../desktop/windows/window-preferences.cjs';
 import { createWindowLifecycle } from '../desktop/windows/window-lifecycle.cjs';
 
 test('update policy is opt-in and survives later changes to the window preference', (t) => {
@@ -226,4 +226,12 @@ test('quitting during choice ignores stale answers; failed persistence still all
     await other;
     assert.equal(g.events.at(-1), 'hide');
     assert.equal(g.prefs.snapshot().closeBehavior, 'ask');
+});
+
+test('remembered bounds fit the remaining display after unplugging a monitor', () => {
+    const primary = { workArea: { x: 0, y: 0, width: 1280, height: 720 } };
+    const display = { getDisplayMatching: () => primary, getPrimaryDisplay: () => primary };
+    assert.deepEqual(visibleBounds({ x: -2560, y: -200, width: 1440, height: 940 }, display), primary.workArea);
+    const smaller = { x: 100, y: 80, width: 900, height: 600 };
+    assert.deepEqual(visibleBounds(smaller, display), smaller);
 });

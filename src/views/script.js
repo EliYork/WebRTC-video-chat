@@ -8,7 +8,7 @@ let socket;
 let callDiagnostics;
 const connectionQuality = window.VoiceConnectionQuality.createRuntime();
 
-const { byId } = window.VoiceViewUtils;
+const { byId, safeStorageGet, safeStorageSet, readJsonStorage, writeJsonStorage } = window.VoiceViewUtils;
 
 const videoGrid = byId('video-grid');
 const mainLayout = byId('main');
@@ -100,12 +100,12 @@ let currentPeer;
 let pendingVoiceRoomId;
 let callStartedAt;
 let callDurationTimer;
-let outputMuted = false;
-let outputVolume = 1;
-let selectedInputDeviceId = 'default';
-let selectedCameraDeviceId = 'default';
+let outputMuted = safeStorageGet('voice-output-muted') === 'true';
+let outputVolume = outputVolumeState.clampVolume(safeStorageGet('voice-output-volume', '1'));
+let selectedInputDeviceId = safeStorageGet('voice-input-device') || 'default';
+let selectedCameraDeviceId = safeStorageGet('voice-camera-device') || 'default';
 let committedCameraDeviceId = selectedCameraDeviceId;
-let selectedOutputDeviceId = 'default';
+let selectedOutputDeviceId = safeStorageGet('voice-output-device') || 'default';
 let outputSelectionRevision = 0;
 const channelSounds = window.VoiceChannelSounds.createRuntime({
     getOutput: () => ({ muted: outputMuted, volume: outputVolume, deviceId: selectedOutputDeviceId }),
@@ -167,7 +167,7 @@ const mediaOperationController =
         },
     });
 // This is a join preference, not permission to capture outside a voice session.
-mediaOperationController.setDesired('microphone', true);
+mediaOperationController.setDesired('microphone', safeStorageGet('voice-mic-muted') !== 'true');
 const localTrackEndedController =
     voiceMediaOperationApi.createTrackEndedController({
         getEpoch: () => voiceSessionRuntime.getSnapshot().epoch,
@@ -850,9 +850,17 @@ const voiceDeviceRuntime = voiceDeviceRuntimeApi.createDeviceRuntime({
     onMissing: ({ type }) => handleMissingMediaDevice(type),
 });
 
+voiceDeviceRuntime.setSelected('mic', selectedInputDeviceId);
+voiceDeviceRuntime.setSelected('camera', selectedCameraDeviceId);
+voiceDeviceRuntime.setSelected('output', selectedOutputDeviceId);
+
 const refreshMediaDeviceLists = () => voiceDeviceRuntime.refresh();
 
-const selectInputDevice = (deviceId = 'default') => audioSettingsController.select({ deviceId });
+const selectInputDevice = async (deviceId = 'default') => {
+    const ok = await audioSettingsController.select({ deviceId });
+    if (ok && selectedInputDeviceId === deviceId) safeStorageSet('voice-input-device', deviceId);
+    return ok;
+};
 
 const selectCameraDevice = async (deviceId = 'default') => {
     const revision = ++cameraSelectionRevision;
@@ -882,6 +890,7 @@ const selectCameraDevice = async (deviceId = 'default') => {
     } else {
         committedCameraDeviceId = deviceId;
     }
+    if (revision === cameraSelectionRevision && selectedCameraDeviceId === deviceId) safeStorageSet('voice-camera-device', deviceId);
 };
 
 const selectOutputDevice = async (deviceId = 'default') => {
@@ -892,6 +901,7 @@ const selectOutputDevice = async (deviceId = 'default') => {
     voiceDeviceRuntime.setSelected('output', deviceId);
     notifyMediaDock();
     await applyOutputSettingsToRemoteMedia();
+    if (selectedOutputDeviceId === deviceId) safeStorageSet('voice-output-device', deviceId);
     notifyMediaDock();
 };
 
@@ -2740,6 +2750,7 @@ const startScreenShare = async (peer, options = {}, preparedStream) => {
         }
     }
     if (codecAbort.signal.aborted || currentScreenShareSession !== screenShareSession || !sharingNow) { finishRequest(); return false; }
+    rememberShareQuality(screenShareSession.shareOptions);
     emitScreenShareState(true, screenShareSession.voiceSessionGeneration);
     updateScreenP2pBudget();
     if (!usingPiik) void screenSfuRuntime.publish(shareScreen, screenShareSession.shareOptions);
@@ -2748,6 +2759,10 @@ const startScreenShare = async (peer, options = {}, preparedStream) => {
     finishRequest();
     return true;
 };
+
+function rememberShareQuality({ resolutionPreset, frameRate, mode, codecMode, startBitrate, maxBitrate }) {
+    writeJsonStorage('voice-share-quality', { resolutionPreset, frameRate, mode, codecMode, startBitrate, maxBitrate });
+}
 
 const stopScreenShare = (peer) => {
     if (!screenShareRequestPending && !sharingNow) {
@@ -2785,6 +2800,7 @@ const updateScreenShare = async (peer, options, change = 'quality') => {
             else await screenSfuRuntime.updateWeb(session.stream, next);
             if (controller.signal.aborted || currentScreenShareSession !== session) return false;
             session.shareOptions = next;
+            rememberShareQuality(next);
             if (next.provider === 'web') window.VoiceScreenSendPolicy?.register(session.track, next);
             voiceStatusView.clearMediaError?.('screen');
             notifyMediaDock();
@@ -2805,6 +2821,7 @@ const updateScreenShare = async (peer, options, change = 'quality') => {
             session.stream = candidate;
             session.track = candidate.getVideoTracks()[0];
             session.shareOptions = next;
+            rememberShareQuality(next);
             candidate = undefined;
             activateScreenCapture(peer, session);
             localMediaTrackStopper.stopStream(previousStream);
@@ -2851,6 +2868,7 @@ const toggleAudio = (myVideoStream) => {
     }
 
     const enabled = audioTrack.enabled;
+    safeStorageSet('voice-mic-muted', enabled);
     if (enabled) {
         mediaOperationController.setDesired('microphone', false);
         audioTrack.enabled = false;
@@ -3101,6 +3119,7 @@ const initiateAudio = async (peer) => {
 const handleMicClick = async (peer) => {
     const operation = mediaOperationController.getSnapshot('microphone');
     if (voiceSessionRuntime.getSnapshot().desiredVoiceState !== 'joined') {
+        safeStorageSet('voice-mic-muted', operation.desired);
         mediaOperationController.setDesired('microphone', !operation.desired);
         voiceStatusView.clearMediaError('microphone');
         notifyMediaDock();
@@ -3112,6 +3131,7 @@ const handleMicClick = async (peer) => {
     }
     if (operation.promise) {
         mediaOperationController.setDesired('microphone', false);
+        safeStorageSet('voice-mic-muted', true);
         mediaOperationController.invalidate('microphone');
         audioSettingsController.cancel();
         audioProcessingRuntime.cancelPending();
@@ -3122,6 +3142,7 @@ const handleMicClick = async (peer) => {
 
     console.log('[mic] Requesting microphone...');
     await initiateAudio(peer);
+    if (myVideoStream?.getAudioTracks()[0]?.enabled) safeStorageSet('voice-mic-muted', false);
 };
 
 async function handleUnexpectedLocalTrackEnded(type, track, epoch) {
@@ -3149,7 +3170,7 @@ async function handleUnexpectedLocalTrackEnded(type, track, epoch) {
             localTrackEndedController.releaseRecovery('microphone', epoch);
             return false;
         }
-        const recovered = await selectInputDevice('default');
+        const recovered = await audioSettingsController.select({ deviceId: 'default' });
         if (!recovered) {
             // A later successful branch can retain this same output track.
             // Only release genuinely dead capture after all newer work ends.
@@ -3208,7 +3229,7 @@ async function handleMissingMediaDevice(type) {
         await applyOutputSettingsToRemoteMedia();
         return true;
     }
-    if (type === 'mic') return selectInputDevice('default');
+    if (type === 'mic') return audioSettingsController.select({ deviceId: 'default' });
     if (type === 'camera') {
         cameraSelectionRevision += 1;
         selectedCameraDeviceId = 'default';
@@ -3889,12 +3910,14 @@ mediaDockAdapter = mediaDockAdapterApi.createMediaDockAdapter({
         },
         setOutputMuted: (muted) => {
             outputMuted = Boolean(muted);
+            safeStorageSet('voice-output-muted', outputMuted);
             notifyMediaDock();
             emitLocalPresenceUpdate();
             return applyOutputSettingsToRemoteMedia();
         },
         setOutputVolume: (volume) => {
             outputVolume = outputVolumeState.clampVolume(volume, 0);
+            safeStorageSet('voice-output-volume', outputVolume);
             notifyMediaDock();
             return applyOutputSettingsToRemoteMedia();
         },
@@ -3924,6 +3947,7 @@ mediaDockAdapter = mediaDockAdapterApi.createMediaDockAdapter({
 mediaDockRuntime = mediaDockRuntimeApi.createMediaDockRuntime({
     root: mediaDockRoot,
     adapter: mediaDockAdapter,
+    initialScreenShareOptions: readJsonStorage('voice-share-quality', {}),
 });
 mediaDockRuntime.init();
 audioRecoveryRuntime.start();

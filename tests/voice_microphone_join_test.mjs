@@ -8,13 +8,14 @@ const section=(start,end)=>{
     const a=page.indexOf(start),b=page.indexOf(end,a);
     assert.ok(a>=0&&b>a);return page.slice(a,b);
 };
-const fixture=()=>{
+const fixture=(storage=new Map())=>{
     const window={},calls=[];
     for(const name of ['voice-session-runtime','voice-media-operation-runtime','voice-connection-quality'])
         vm.runInNewContext(readFileSync(new URL(`../src/views/js/voice/${name}.js`,import.meta.url),'utf8'),{window});
     const session=window.VoiceSessionRuntime.createSessionRuntime();
     const connectionQuality=window.VoiceConnectionQuality.createRuntime();
     const context=vm.createContext({
+        safeStorageGet:key=>storage.get(key), safeStorageSet:(key,value)=>storage.set(key,String(value)),
         console:{log(){},warn(){}},voiceMediaOperationApi:window.VoiceMediaOperationRuntime,voiceSessionRuntime:session,connectionQuality,
         voiceMediaDebug:{record(){}},localMediaTrackStopper:{stopStream:s=>s?.getAudioTracks().forEach(t=>t.stop())},disposeAudioPipeline(){},
         isKnownRoom:r=>['lobby','game'].includes(r),channelSounds:{unlock(){},leave(){}},callDiagnostics:{start(){},end(){}},
@@ -105,4 +106,12 @@ test('pending microphone can be cancelled and late permission result is stopped'
     f.run('releaseCapture({getAudioTracks:()=>[lateTrack]})');
     assert.equal((await f.run('pendingCapture')).cancelled,true);assert.equal(f.run('lateTrack.stops'),1);
     assert.ok(f.calls.includes('cancel-pipeline'));
+});
+
+test('remembered mute skips microphone capture on a fresh page join', () => {
+    const storage = new Map([['voice-mic-muted','true']]);
+    const { run, calls } = fixture(storage);
+    run("joinVoiceChannel('lobby')");
+    assert.ok(!calls.includes('capture'));
+    assert.equal(run("mediaOperationController.getSnapshot('microphone').desired"), false);
 });

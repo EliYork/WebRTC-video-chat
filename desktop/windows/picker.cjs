@@ -1,6 +1,6 @@
 let selected;
-document.querySelector('#cancel').onclick = document.querySelector('#close').onclick = () => window.close();
-document.addEventListener('keydown', event => { if (event.key === 'Escape') window.close(); });
+document.querySelector('#cancel').onclick = document.querySelector('#close').onclick = () => window.screenPicker.cancel();
+document.addEventListener('keydown', event => { if (event.key === 'Escape') window.screenPicker.cancel(); });
 document.querySelector('#start').onclick = () => {
     if (!selected) return;
     document.querySelector('#start').disabled = true;

@@ -42,7 +42,7 @@ const fixture = () => {
         });
     controller.setDesired('camera', true);
     let publications = 0;
-    const context = vm.createContext({
+    const context = vm.createContext({ safeStorageSet() {},
         cameraSelectionRevision: 0,
         selectedCameraDeviceId: 'a',
         committedCameraDeviceId: 'default',

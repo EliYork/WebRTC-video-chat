@@ -140,6 +140,7 @@ app.whenReady()
             screen,
             window: () => parent,
             hidden: true,
+            preferences: { snapshot: () => ({ closeBehavior: "ask" }) },
             log: () => {},
             openExternal: async url => { openedLinks.push(url); creditOpened(); },
         });
@@ -154,6 +155,7 @@ app.whenReady()
             },
         });
         const info = {
+            history: require('./release-history.json'),
             clientVersion: '0.1.3',
             webVersion: '1.0.5',
             origin: 'https://voice.eliyork.com',
@@ -161,12 +163,26 @@ app.whenReady()
         };
         let win;
         try {
+            parent.setContentSize(560, 790);
             win = await panels.about(info, controller);
             await until(win, stateIs('idle'));
             assert.equal(await win.webContents.executeJavaScript(
                 `document.querySelector('#about').innerText.split('0.1.3').length - 1`
             ), 1);
             assert.equal(await panels.about(info, controller), win);
+            assert.equal(BrowserWindow.getAllWindows().length, 1);
+            assert.ok(parent.contentView.children.some(view => view.webContents === win.webContents));
+            const layout = await win.webContents.executeJavaScript(`(() => {
+                const page = document.querySelector('#about');
+                document.querySelector('#open-journal').click();
+                const journal = document.querySelector('#journal');
+                const dates = [...journal.querySelectorAll('article time')].map(time => time.dateTime);
+                document.querySelector('#back-from-journal').click();
+                return { fits: page.scrollHeight <= page.clientHeight, dates, closed: !journal.open };
+            })()`);
+            assert.ok(layout.fits);
+            assert.deepEqual(layout.dates, info.history.map(entry => entry.date));
+            assert.ok(layout.closed);
             results.singleton = true;
             assert.equal(win.isVisible(), false);
             assert.equal(win.webContents.isAudioMuted(), true);
@@ -306,18 +322,8 @@ app.whenReady()
             } finally {
                 offline.stop();
             }
-            const picker = new BrowserWindow({
-                show: false,
-                width: 760,
-                height: 680,
-                webPreferences: {
-                    sandbox: true,
-                    contextIsolation: true,
-                    backgroundThrottling: false,
-                    offscreen: true,
-                    preload: join(__dirname, 'picker-preload.cjs'),
-                },
-            });
+            const picker = require('./room-panel.cjs').createRoomPanel(parent, 'picker-preload.cjs', true);
+            assert.equal(BrowserWindow.getAllWindows().length, 1);
             picker.webContents.setAudioMuted(true);
             await picker.loadFile(join(__dirname, 'picker.html'));
             const thumbnail =

@@ -953,6 +953,9 @@
 
             refs = resolveRefs();
             popovers = Array.from(root.querySelectorAll('[data-device-popover]'));
+            const bitrate = screenField('[data-screen-share-bitrate]');
+            const savedRate = String(initialScreenShareOptions.maxBitrate ?? 0);
+            if (bitrate && Array.from(bitrate.options || []).some(option => option.value === savedRate)) bitrate.value = savedRate;
             const shareProvider = screenField('[data-screen-share-provider]');
             if (shareProvider && global.EliYorkDesktop) shareProvider.value = 'native';
             initialized = true;
