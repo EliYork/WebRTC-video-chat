@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-spec = importlib.util.spec_from_file_location('deploy', Path(__file__).parents[1] / 'scripts/deploy-piik-server.py')
+spec = importlib.util.spec_from_file_location('deploy', Path(__file__).parents[1] / 'scripts/deploy-server.py')
 deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy)
 
@@ -53,7 +53,7 @@ class ReleaseGate(unittest.TestCase):
                 run.assert_not_called()
 
     def test_ui_stamp_and_activation_gate_keep_dirty_candidates_preview_only(self):
-        script = Path(__file__).parents[1] / 'scripts/deploy-ui-update.py'
+        script = Path(__file__).parents[1] / 'scripts/deploy-web-update.py'
         # Load the real function definitions without executing the standalone host CLI.
         functions = [node for node in ast.parse(script.read_text(encoding='utf-8')).body if isinstance(node, ast.FunctionDef)]
         namespace = {'Path': Path, 'hashlib': hashlib, 'json': json,
@@ -231,7 +231,7 @@ class Rollback(unittest.TestCase):
                 return 'MemAvailable: 524288 kB' if str(path).replace('\\', '/') == '/proc/meminfo' else original_read(path, *args, **kwargs)
 
             with patch.object(deploy, 'ROOT', root), patch.object(deploy, 'BACKUPS', backups), \
-                 patch.object(deploy, 'run', side_effect=run), patch.object(deploy.subprocess, 'Popen', Child), \
+                 patch.object(deploy, 'run', side_effect=run), patch.object(deploy.subprocess, 'Popen', Child), patch.object(deploy.subprocess, 'run'), \
                  patch.object(deploy.urllib.request, 'urlopen'), patch.object(deploy, 'health', return_value={'ok': True}), \
                  patch.object(Path, 'read_text', read), \
                  patch.object(Path, 'symlink_to', lambda link, target, **kwargs: link.mkdir()):

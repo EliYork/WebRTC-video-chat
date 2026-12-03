@@ -1,20 +1,28 @@
 // Platform adapter, not a routing controller. Piik's Go controller decides all
 // assignments; its upstream peer classes own WebRTC. No Piik page/chat is mounted.
 import { HostProvisionalChild } from './.deps/upstream/src/client/media/host-provisional-child';
+import { P2pQualityProbe } from './.deps/upstream/src/client/media/candidate-quality-probe';
+import { HostSfuRoute } from './.deps/upstream/src/client/media/host-sfu-route';
+import { ViewerSfuRoute } from './.deps/upstream/src/client/media/viewer-sfu-route';
+import { ViewerQualityEvidenceReporter } from './.deps/upstream/src/client/media/viewer-quality-evidence';
+import { senderQualityEvidenceFromSnapshot, sfuPublisherQualityEvidenceFromMetrics } from './.deps/upstream/src/client/media/sender-quality-evidence';
 import { ViewerPeer } from './.deps/upstream/src/client/webrtc/viewer-peer';
 import { decodeServerMessage } from './.deps/upstream/src/shared/protocol';
 import { NativeSenderPeer } from './.deps/upstream/src/client/native/native-sender-peer';
+import { NativeSfuPublisher } from './.deps/upstream/src/client/native/native-sfu-publisher';
 import { createNativeCapture } from './native';
 import { SCREEN_AUDIO_BITRATE } from './share-audio';
 import { diagnosticConnection } from './diagnostics';
-import { applyVideoCaptureProfile } from './.deps/upstream/src/client/media/quality';
+import { applyVideoCaptureProfile, captureFramerateCeiling, VIDEO_CAPTURE_LIMITS } from './.deps/upstream/src/client/media/quality';
 import type { HostMediaPeer } from './.deps/upstream/src/client/webrtc/host-peer';
 import type { BrowserVideoCodecPreference } from './.deps/upstream/src/client/webrtc/video-codec';
 import type {
     IceConfig,
     ParticipantRouteAssignment,
+    PreparedRouteCandidate,
     ServerMessage,
 } from './.deps/upstream/src/shared/protocol';
+import type { ConnectionMetrics } from './.deps/upstream/src/client/types';
 
 type PreparedTarget = {
     revision: number;
@@ -23,6 +31,22 @@ type PreparedTarget = {
 };
 
 const WATCH_RETRY_DELAYS = [500, 1500, 3000];
+const screenSizes: Record<string, { width: number; height: number }> = {
+    '720p': { width: 1280, height: 720 }, '1080p': { width: 1920, height: 1080 },
+    '1440p': { width: 2560, height: 1440 }, '2160p': { width: 3840, height: 2160 },
+};
+function webScreenSize(preset: string, settings: MediaTrackSettings, frameRate: number) {
+    if (Object.hasOwn(screenSizes, preset)) return screenSizes[preset];
+    const even = (value: number) => Math.max(4, 2 * Math.floor(value / 2));
+    const width = even(settings.width || 1920), height = even(settings.height || 1080);
+    if (captureFramerateCeiling({ width, height }) >= frameRate) return { width, height };
+    // Keep the source aspect ratio when an oversized surface exceeds codec limits.
+    const scale = Math.min(3840 / Math.max(width, height), 2160 / Math.min(width, height), 1);
+    return { width: even(width * scale), height: even(height * scale) };
+}
+const screenVideoBitrate = (requested?: number) => Math.min(
+    requested || VIDEO_CAPTURE_LIMITS.maxVideoBitrate, VIDEO_CAPTURE_LIMITS.maxVideoBitrate
+);
 
 function createRuntime({
     onRemoteStream,
@@ -35,7 +59,8 @@ function createRuntime({
     let session: any;
     let epoch = 0;
     let local: any;
-    let desired: { stream: MediaStream; options: any; codecPrimary?: BrowserVideoCodecPreference['primary'] } | null = null;
+    let desired: { stream: MediaStream; options: any; codecPrimary?: BrowserVideoCodecPreference['primary'];
+        webSize?: Pick<MediaTrackSettings, 'width' | 'height'> } | null = null;
     let publicationVersion = 0;
     let remoteShares: any[] = [];
     const edges = new Map<string, any>();
@@ -55,8 +80,9 @@ function createRuntime({
         }
         return now - clock.observedAt;
     };
-    const diagnostic = (owner: object, snapshot: any, sending: boolean, native: boolean) =>
-        diagnosticConnection(snapshot, sending, native, observeDiagnostic(owner, snapshot));
+    const diagnostic = (owner: object, snapshot: any, sending: boolean, native: boolean, sfu = false) =>
+        diagnosticConnection(snapshot, sending, native, observeDiagnostic(owner, snapshot), sfu);
+    const sfuSnapshot = (metrics: ConnectionMetrics) => ({ metrics, connectionState: 'connected', iceConnectionState: 'connected' });
     const reportFailure = (stage: string, reason: string) =>
         onDiagnosticFailure?.({ 来源: 'Piik', 阶段: stage, reason });
     const request = (input: any): Promise<any> =>
@@ -104,6 +130,7 @@ function createRuntime({
         edge.closed = true;
         if (watchers.get(edge.shareId) === edge) watchers.delete(edge.shareId);
         if (!edge.id) return;
+        void edge.sfu?.disconnect();
         edge.prepared?.discard();
         for (const peer of edge.peers?.values() || []) peer.dispose();
         edge.pending?.peer.dispose();
@@ -143,7 +170,8 @@ function createRuntime({
         shareId: string,
         stream: MediaStream,
         quality: any,
-        codec: any
+        codec: any,
+        allowForwarding: boolean
     ) {
         const edge: any = {
             id,
@@ -157,6 +185,23 @@ function createRuntime({
         };
         const signal = (targetPeerId: string, payload: any) =>
             send(edge, { type: 'signal', targetPeerId, payload });
+        const native = nativeCapture.get(stream);
+        const sfu = allowForwarding ? new HostSfuRoute({
+            getStream: () => edge.stream,
+            getProfile: () => edge.quality,
+            getVideoCodec: () => codec.primary,
+            reconcileChildren: () => {}, // The direct peer lifecycle below owns these connections.
+            send: message => send(edge, message),
+            createPublisher: native ? (onDisconnected, onStats) => new NativeSfuPublisher(
+                native.client, native.shareId, edge.ice, { send: message => send(edge, message), onDisconnected, onStats }
+            ) : undefined,
+            onSenderUpdate: (metrics, revision, generation) => {
+                edge.sfuMetrics = sfuSnapshot(metrics);
+                const evidence = sfuPublisherQualityEvidenceFromMetrics(metrics, revision, generation);
+                if (evidence) send(edge, evidence);
+            },
+        }) : undefined;
+        edge.sfu = sfu;
         const prepare = () =>
             new HostProvisionalChild({
                 createPeer: nativeCapture.get(stream)
@@ -188,8 +233,17 @@ function createRuntime({
                         revision,
                         connectionId,
                     }),
+                onPreparedUpdate: (_peer, snapshot, revision) => {
+                    if (!sfu || edge.preparedTarget?.revision !== revision) return;
+                    const evidence = senderQualityEvidenceFromSnapshot(snapshot, revision);
+                    if (evidence) send(edge, evidence);
+                },
                 onPromotedUpdate: (peer, snapshot) => {
                     observeDiagnostic(peer, snapshot);
+                    if (sfu && edge.peers.get(peer.peerId) === peer) {
+                        const evidence = senderQualityEvidenceFromSnapshot(snapshot, edge.activeRevision);
+                        if (evidence) send(edge, evidence);
+                    }
                     if (
                         snapshot.connectionState === 'failed' &&
                         edge.peers.get(peer.peerId) === peer
@@ -211,8 +265,11 @@ function createRuntime({
                 edge.preparedTarget = null;
                 edge.activeRevision = edge.revision = message.routeRevision;
                 activeChildren(edge, message.routeAssignment);
+                sfu?.accept({ revision: message.routeRevision, phase: 'active', assignment: message.routeAssignment });
             } else if (message.type === 'route-update') {
                 if (message.revision < edge.revision) return;
+                const update = sfu?.accept(message);
+                if (update === 'stale' || update === 'duplicate') return;
                 edge.revision = message.revision;
                 const input = {
                     revision: message.revision,
@@ -221,6 +278,11 @@ function createRuntime({
                     maxMediaEdges: edge.capacity,
                 };
                 if (message.phase === 'prepare') {
+                    if (message.candidate.transport === 'sfu') {
+                        edge.prepared?.discard();
+                        edge.prepared = edge.preparedTarget = null;
+                        return;
+                    }
                     edge.prepared ??= prepare();
                     const connectionId = message.candidate.connectionId;
                     if (edge.preparedTarget?.revision !== message.revision || edge.preparedTarget.connectionId !== connectionId)
@@ -252,8 +314,13 @@ function createRuntime({
                     edge.prepared = null;
                     edge.preparedTarget = null;
                     edge.activeRevision = message.revision;
+                    if (!message.assignment.sfuPublicationGeneration) edge.sfuMetrics = null;
                     activeChildren(edge, message.assignment);
                 }
+            } else if (message.type === 'sfu-config') {
+                void sfu?.acceptConfig(message).catch(error => onWarning?.('Piik 转发发布准备失败', error));
+            } else if (message.type === 'sfu-signal') {
+                void sfu?.acceptSignal(message).catch(error => onWarning?.('Piik 转发发布信令失败', error));
             } else if (message.type === 'signal') {
                 if (
                     !edge.prepared?.acceptSignal(
@@ -295,6 +362,7 @@ function createRuntime({
                 peerId: share.peerId,
                 publicationId: share.id,
                 stream: binding?.stream || null,
+                route: binding?.sfu ? 'Piik SFU' : 'Piik P2P',
                 trackRoles:
                     binding?.stream
                         ?.getAudioTracks()
@@ -303,12 +371,26 @@ function createRuntime({
                             role: 'screen-share-audio',
                         })) || [],
             });
+        const completePrepared = (binding: any) => {
+            if (edge.pending !== binding || binding.ready) return true;
+            const requiresQuality = binding.serverQualityProbe ||
+                (binding.sfuIncumbent === edge.activeSfu && binding.sfuIncumbent?.available);
+            if (!binding.decoded || binding.qualityResult === 'rejected' ||
+                (requiresQuality && binding.qualityResult !== 'approved')) return false;
+            binding.ready = send(edge, {
+                type: 'route-ready', revision: binding.revision, phase: 'prepare',
+                ...(binding.qualityResult === 'approved' ? { qualityApproved: true } : {}),
+            });
+            return binding.ready;
+        };
         function receiving(
             revision: number,
             connectionId: string,
             parentPeerId: string,
-            preparing: boolean
+            preparing: boolean,
+            candidate?: PreparedRouteCandidate
         ) {
+            const sfuIncumbent = preparing ? edge.activeSfu : null;
             const binding: any = {
                 revision,
                 connectionId,
@@ -316,6 +398,10 @@ function createRuntime({
                 stream: null,
                 ready: false,
                 preparing,
+                sfuIncumbent,
+                serverQualityProbe: candidate?.qualityProbe === true,
+                qualityProbe: candidate?.qualityProbe || sfuIncumbent ? new P2pQualityProbe() : null,
+                qualityResult: 'pending',
             };
             const peer = new ViewerPeer(
                 edge.ice as IceConfig,
@@ -337,7 +423,7 @@ function createRuntime({
                     onVideoTrackEnded: (connectionId) => {
                         if (edge.active !== binding || binding.connectionId !== connectionId ||
                             watchers.get(edge.shareId) !== edge) return false;
-                        // Direct-only rooms have no alternate route once this edge is marked failed.
+                        if (edge.sfu?.reportPeerFailure(binding.parentPeerId, connectionId)) return true;
                         dispose(edge);
                         retryWatch(edge.shareId);
                         return true;
@@ -345,23 +431,17 @@ function createRuntime({
                     onFirstDecodedFrame: (connectionId) => {
                         if (watchers.get(edge.shareId) === edge && connectionId === binding.connectionId &&
                             (edge.pending === binding || edge.active === binding)) clearWatchRetry(edge.shareId);
-                        if (
-                            edge.pending === binding &&
-                            connectionId === binding.connectionId
-                        ) {
-                            binding.ready = true;
-                            return send(edge, {
-                                type: 'route-ready',
-                                revision: binding.revision,
-                                phase: 'prepare',
-                            });
-                        }
-                        return true;
+                        if (connectionId === binding.connectionId) binding.decoded = true;
+                        return connectionId !== binding.connectionId || completePrepared(binding);
                     },
                     onUpdate: (snapshot) => {
                         observeDiagnostic(binding, snapshot);
                         binding.metrics = snapshot;
-                        edge.metrics = snapshot;
+                        if (edge.active === binding) {
+                            edge.metrics = snapshot;
+                            edge.evidence?.offer(snapshot, binding.revision, binding.decoded &&
+                                snapshot.connectionState === 'connected' && document.visibilityState === 'visible');
+                        }
                         if (
                             edge.pending === binding &&
                             snapshot.connectionState === 'connected' &&
@@ -374,6 +454,17 @@ function createRuntime({
                                 connectionId: binding.connectionId,
                             });
                         }
+                        if (edge.pending !== binding || !binding.qualityProbe || binding.ready || binding.qualityResult === 'rejected') return;
+                        const current = edge.activeSfu ?? edge.active;
+                        if (document.visibilityState !== 'visible' || !current?.metrics) {
+                            binding.qualityProbe.reset();
+                            binding.qualityResult = 'pending';
+                            return;
+                        }
+                        binding.qualityResult = binding.qualityProbe.observe(current.metrics.metrics, snapshot.metrics);
+                        if (binding.qualityResult === 'rejected')
+                            reportFailed(edge, binding.revision, 'prepare', binding.connectionId);
+                        else completePrepared(binding);
                     },
                     onRecoveryExhausted: (_parentId, cid) =>
                         reportFailed(
@@ -407,7 +498,9 @@ function createRuntime({
                     edge.pending = null;
                     edge.active.revision = revision;
                     edge.active.peer.activatePreparedRoute();
+                    edge.activeSfu = null;
                     emitStream(edge.active);
+                    return true;
                 } else if (
                     edge.active?.parentPeerId !== upstream.peerId ||
                     (connectionId && edge.active?.connectionId !== connectionId)
@@ -423,25 +516,85 @@ function createRuntime({
                               false
                           )
                         : null;
+                    if (edge.activeSfu) {
+                        edge.activeSfu = null;
+                        emitStream(edge.active);
+                    }
                 } else edge.active.revision = revision;
             } else {
                 edge.active?.peer.dispose();
                 edge.active = null;
                 edge.pending?.peer.dispose();
                 edge.pending = null;
+                edge.activeSfu = null;
                 emitStream(null);
             }
+            return false;
+        }
+        function enableForwarding() {
+            edge.evidence = new ViewerQualityEvidenceReporter(message => send(edge, message));
+            edge.sfu = new ViewerSfuRoute(edge.selfPeerId, {
+                send: message => send(edge, message),
+                preparePeer: (next, revision, candidate) => {
+                    edge.pending?.peer.dispose();
+                    edge.pending = next?.upstream.kind === 'peer' && candidate && revision !== undefined
+                        ? receiving(revision, candidate.connectionId, next.upstream.peerId, true, candidate) : null;
+                },
+                activatePeer: (next, revision) => {
+                    if (revision !== undefined && !edge.pending?.ready) return false;
+                    return assignment(revision ?? edge.revision, next);
+                },
+                currentPeerMetrics: () => edge.active?.metrics?.metrics ?? null,
+                qualityProbeEligible: () => Boolean(edge.active?.decoded && document.visibilityState === 'visible'),
+                onSfuStream: (stream, next, _replacement, revision) => {
+                    if (edge.closed) return;
+                    edge.active?.peer.dispose();
+                    edge.active = null;
+                    const binding = edge.activeSfu ?? { sfu: true };
+                    const config = edge.sfuConfig;
+                    const generation = next.sfuPublicationGeneration;
+                    const connectionId = config?.publicationGeneration === generation && config.revision <= revision
+                        ? config.connectionId : binding.generation === generation ? binding.connectionId : null;
+                    if (binding.revision !== revision || binding.connectionId !== connectionId) binding.metrics = null;
+                    Object.assign(binding, { stream, generation, connectionId, revision, available: true });
+                    edge.activeSfu = binding;
+                    clearWatchRetry(edge.shareId);
+                    emitStream(binding);
+                },
+                onSfuVideoAvailability: (available, revision) => {
+                    const binding = edge.activeSfu;
+                    if (!binding || edge.closed || binding.revision !== revision) return;
+                    binding.available = available;
+                    if (!available && edge.pending) completePrepared(edge.pending);
+                },
+                onSfuUpdate: (metrics, revision) => {
+                    const binding = edge.activeSfu;
+                    if (!binding || edge.closed || binding.revision !== revision) return;
+                    edge.metrics = binding.metrics = metrics ? sfuSnapshot(metrics) : null;
+                    if (!metrics) {
+                        binding.available = false;
+                        if (edge.pending) completePrepared(edge.pending);
+                        return;
+                    }
+                    if (binding.connectionId) edge.evidence.offerMetrics(binding.connectionId, metrics, revision,
+                        document.visibilityState === 'visible' && binding.stream?.getVideoTracks()[0]?.readyState === 'live');
+                },
+            });
         }
         edge.receive = (message: ServerMessage) => {
             if (message.type === 'authenticated') {
                 edge.ice = message.iceConfig;
-                assignment(
-                    message.routeRevision,
-                    message.routeAssignment,
-                    message.connectionId
-                );
+                if (!edge.sfu && message.routePolicy && !message.routePolicy.peerOnly) enableForwarding();
+                if (message.routeAssignment.upstream.kind !== 'sfu')
+                    assignment(message.routeRevision, message.routeAssignment, message.connectionId);
+                edge.sfu?.accept({ revision: message.routeRevision, phase: 'active', assignment: message.routeAssignment });
             } else if (message.type === 'route-update') {
                 if (message.revision < edge.revision) return;
+                if (edge.sfu) {
+                    if (edge.sfu.accept(message) === 'stale') return;
+                    edge.revision = message.revision;
+                    return;
+                }
                 if (message.phase === 'active')
                     assignment(message.revision, message.assignment);
                 else if (
@@ -462,6 +615,11 @@ function createRuntime({
                     );
                     edge.revision = message.revision;
                 }
+            } else if (message.type === 'sfu-config') {
+                if (message.revision >= edge.revision) edge.sfuConfig = message;
+                void edge.sfu?.acceptConfig(message).catch(error => onWarning?.('Piik 转发观看准备失败', error));
+            } else if (message.type === 'sfu-signal') {
+                void edge.sfu?.acceptSignal(message).catch(error => onWarning?.('Piik 转发观看信令失败', error));
             } else if (message.type === 'signal') {
                 if (
                     !edge.pending &&
@@ -487,8 +645,8 @@ function createRuntime({
                 message.type === 'route-status' &&
                 message.state === 'failed'
             ) {
-                reportFailure('watch', 'piik-no-direct-path');
-                onWarning?.('Piik 没有可用的直连路径');
+                reportFailure('watch', edge.sfu ? 'piik-no-media-path' : 'piik-no-direct-path');
+                onWarning?.(edge.sfu ? 'Piik 没有可用的共享路径' : 'Piik 没有可用的直连路径');
             }
         };
         edges.set(id, edge);
@@ -649,20 +807,26 @@ function createRuntime({
         async publish(stream: MediaStream, options: any, codecPrimary?: BrowserVideoCodecPreference['primary']) {
             const token = epoch;
             const version = ++publicationVersion;
-            desired = { stream, options, codecPrimary };
-            const settings = stream.getVideoTracks()[0].getSettings();
+            const track = stream.getVideoTracks()[0];
+            const captureSettings = track.getSettings();
+            const settings = desired?.stream === stream && desired.options.resolutionPreset === options.resolutionPreset && desired.webSize
+                ? desired.webSize : captureSettings;
+            desired = { stream, options, codecPrimary, webSize: { width: settings.width, height: settings.height } };
             const native = nativeCapture.get(stream);
             const quality = native?.profile || {
-                resolution: {
-                    width: settings.width || 1920,
-                    height: settings.height || 1080,
-                },
+                resolution: webScreenSize(options.resolutionPreset, settings, options.frameRate || 60),
                 maxFramerate: options.frameRate || 60,
-                maxBitrate: options.maxBitrate || 15000000,
+                maxBitrate: screenVideoBitrate(options.maxBitrate),
                 maxAudioBitrate: SCREEN_AUDIO_BITRATE,
                 degradationPreference: 'maintain-resolution',
             };
-            const result = await request({ action: 'publish', quality });
+            if (!native && captureSettings.displaySurface === 'browser') {
+                // The publisher owns the tab input. Configure it before a sender starts reading frames.
+                await applyVideoCaptureProfile(track, quality);
+                if (token !== epoch || version !== publicationVersion) throw new Error('Piik 分享已取消');
+            }
+            const routeMode = options.routeMode === 'auto' ? 'auto' : 'p2p';
+            const result = await request({ action: 'publish', routeMode, quality });
             if (token !== epoch || version !== publicationVersion) {
                 void request({ action: 'close', sessionId: result.sessionId }).catch(() => {});
                 throw new Error('Piik 分享已取消');
@@ -677,7 +841,8 @@ function createRuntime({
                 {
                     primary,
                     vp8Fallback: !native && primary !== 'vp8',
-                }
+                },
+                routeMode === 'auto'
             );
         },
         stopPublishing() {
@@ -702,6 +867,8 @@ function createRuntime({
             const profile = await nativeCapture.update(stream, options, changeSource);
             if (!owner || local !== owner || owner.stream !== stream) throw new Error('共享已结束');
             owner.quality = profile;
+            await owner.sfu?.updateProfile(profile);
+            if (local !== owner) throw new Error('共享已结束');
             desired = { stream, options };
         },
         async updateWeb(stream: MediaStream, options: any, replacement?: MediaStream) {
@@ -710,16 +877,8 @@ function createRuntime({
             const nextStream = replacement ?? stream;
             const track = nextStream.getVideoTracks()[0];
             if (track?.readyState !== 'live') throw new Error('共享画面已结束');
-            const sizes: Record<string, { width: number; height: number }> = {
-                '720p': { width: 1280, height: 720 }, '1080p': { width: 1920, height: 1080 },
-                '1440p': { width: 2560, height: 1440 }, '2160p': { width: 3840, height: 2160 },
-            };
-            const settings = track.getSettings();
             const previous = owner.quality;
-            const profile = { ...previous, resolution: sizes[options.resolutionPreset] ||
-                (options.resolutionPreset === 'auto' ? sizes['1080p'] : { width: settings.width || 1920, height: settings.height || 1080 }),
-                maxFramerate: options.frameRate, maxBitrate: options.maxBitrate };
-            const apply = async (source: MediaStream, next: typeof profile) => {
+            const apply = async (source: MediaStream, next: typeof previous) => {
                 const video = source.getVideoTracks()[0];
                 if (video?.readyState !== 'live') throw new Error('共享画面已结束');
                 await applyVideoCaptureProfile(video, next);
@@ -740,6 +899,7 @@ function createRuntime({
                 const isActive = (peer: HostMediaPeer) => owner.peers.get(peer.peerId) === peer;
                 const peers: Iterable<HostMediaPeer> = owner.peers.values();
                 const updates = Array.from(peers, (peer) => update(peer, () => peer.updateCaptureProfile(next), () => isActive(peer)));
+                if (owner.sfu) updates.push(update(owner.sfu, () => owner.sfu.updateProfile(next), () => local === owner));
                 const prepared: HostProvisionalChild | undefined = owner.prepared;
                 const target: PreparedTarget | undefined = owner.preparedTarget;
                 if (prepared && target) updates.push(update(prepared, () => prepared.updateProfile(next), () =>
@@ -749,7 +909,24 @@ function createRuntime({
                 if (results.some(({ isOwned, succeeded }) => isOwned() && !succeeded) || video.readyState !== 'live')
                     throw new Error(replacement ? '新画面未能发送，请重试' : '部分观看连接未能应用画质，请重试');
             };
+            // Browsers may round a constrained output down again each time its size
+            // becomes a new ceiling. Retain the size measured before applying that ceiling.
+            let webSize = !replacement && desired?.options.resolutionPreset === options.resolutionPreset
+                ? desired?.webSize : undefined;
             try {
+                const preset = options.resolutionPreset;
+                if ((preset === 'auto' || preset === 'original') && !replacement && !webSize) {
+                    const sizePreference = preset === 'auto' ? { width: { ideal: 1920 }, height: { ideal: 1080 } } : {};
+                    await track.applyConstraints({ ...sizePreference,
+                        frameRate: { ideal: options.frameRate, max: options.frameRate } });
+                    if (local !== owner) throw new Error('共享已结束');
+                }
+                if (!webSize) {
+                    const { width, height } = track.getSettings();
+                    webSize = { width, height };
+                }
+                const resolution = webScreenSize(preset, webSize, options.frameRate);
+                const profile = { ...previous, resolution, maxFramerate: options.frameRate, maxBitrate: screenVideoBitrate(options.maxBitrate) };
                 await apply(nextStream, profile);
             } catch (error) {
                 if (local === owner && owner.stream === nextStream) {
@@ -762,7 +939,7 @@ function createRuntime({
                 throw error;
             }
             if (local !== owner) throw new Error('共享已结束');
-            desired = { stream: nextStream, options, codecPrimary: desired?.codecPrimary };
+            desired = { stream: nextStream, options, codecPrimary: desired?.codecPrimary, webSize };
         },
         forgetPeer(peerId: string) {
             for (const edge of [...edges.values()])
@@ -770,12 +947,12 @@ function createRuntime({
         },
         snapshot: () => ({
             provider: 'piik',
-            route: 'p2p',
+            route: local?.sfuMetrics ? 'sfu' : 'p2p',
             sharing: !!local,
             原生共享音频: nativeCapture.audioDiagnostics(),
             原生采集: nativeCapture.captureDiagnostics(),
             viewing: watchers.size,
-            sfu: false,
+            sfu: !!local?.sfuMetrics,
             relay: false,
             received: [...edges.values()]
                 .filter((e) => e.role === 'viewer')
@@ -793,15 +970,20 @@ function createRuntime({
                 };
             }),
         }),
-        // Existing UI diagnostics can query this without claiming SFU transport.
         getDiagnosticConnections: (peerId?: string) => {
-            if (!peerId) return [...(local?.peers.values() || [])].map((peer: HostMediaPeer, i: number) => ({
+            if (!peerId) {
+                const paths = [...(local?.peers.values() || [])].map((peer: HostMediaPeer, i: number) => ({
                 序号: i + 1,
                 ...diagnostic(peer, peer.getSnapshot(), true, !!nativeCapture.get(local.stream)),
-            }));
+                }));
+                if (local?.sfuMetrics) paths.push({ 序号: paths.length + 1,
+                    ...diagnostic(local, local.sfuMetrics, true, !!nativeCapture.get(local.stream), true),
+                });
+                return paths;
+            }
             const edge = [...watchers.values()].find((e) => e.peerId === peerId && !e.closed);
-            const binding = edge?.active;
-            return binding?.metrics ? [{ 序号: 1, ...diagnostic(binding, binding.metrics, false, false) }] : [];
+            const binding = edge?.activeSfu ?? edge?.active;
+            return binding?.metrics ? [{ 序号: 1, ...diagnostic(binding, binding.metrics, false, false, !!binding.sfu) }] : [];
         },
         usesServer: () => false,
         getRemoteSource: () => null,

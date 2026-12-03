@@ -2,11 +2,26 @@ package nativecontrol
 
 import (
 	"context"
-	"github.com/TNTcraftHIM/Piik/internal/app/nativecapture"
 	"os"
 	"runtime"
 	"testing"
+
+	"github.com/TNTcraftHIM/Piik/internal/app/nativecapture"
+	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 )
+
+func TestPlatformShareLimitsCachedAutomaticBitrate(t *testing.T) {
+	settings := protocol.DefaultQualitySettings
+	settings.MaxBitrate = nativecapture.MaxVideoBitrate
+	profile := nativeQualityProfile(settings)
+	if !profile.Valid() || profile.Video.Bitrate != 50_000_000 {
+		t.Fatalf("cached automatic profile was not limited to 50 Mbps: %+v", profile)
+	}
+	settings.MaxBitrate = 6_000_000
+	if profile := nativeQualityProfile(settings); profile.Video.Bitrate != 6_000_000 {
+		t.Fatalf("manual profile changed: %+v", profile)
+	}
+}
 
 func TestPlatformAudioValidationAndLegacyCompatibility(t *testing.T) {
 	t.Setenv("PIIK_SHARE_AUDIO_HOST_PID", "")

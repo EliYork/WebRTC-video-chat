@@ -34,9 +34,35 @@ const bundle = await build({
                 discard() { this.peer?.dispose(); }
             }
             export class NativeSenderPeer {}
-            export class ViewerPeer {}
+            export class NativeSfuPublisher {}
+            export class HostSfuRoute {}
+            export class ViewerSfuRoute {
+                constructor(_peerId, events) { this.events = events; window.viewerSfu = events; }
+                accept(update) {
+                    if (update.phase === 'prepare') this.events.preparePeer(update.assignment, update.revision, update.candidate);
+                    return 'accepted';
+                }
+                disconnect() {}
+            }
+            export class ViewerQualityEvidenceReporter { offer() {} offerMetrics() {} }
+            export class P2pQualityProbe {
+                observe(current, candidate) {
+                    if (candidate.incumbentTimestamp && current.sampleTimestampMs !== candidate.incumbentTimestamp)
+                        return 'pending';
+                    return candidate.probeResult;
+                }
+                reset() {}
+            }
+            export const senderQualityEvidenceFromSnapshot = () => null;
+            export const sfuPublisherQualityEvidenceFromMetrics = () => null;
+            export class ViewerPeer {
+                constructor(_ice, events) { window.viewerPeers.push(events); }
+                dispose() {}
+            }
             export const decodeServerMessage = JSON.parse;
             export const applyVideoCaptureProfile = async () => {};
+            export const captureFramerateCeiling = size => size.width * size.height <= 9_437_184 ? 60 : 0;
+            export const VIDEO_CAPTURE_LIMITS = { maxVideoBitrate: 50_000_000 };
             export const createNativeCapture = () => ({stop(){},isActive(){return false},get(){return null},audioDiagnostics(){return null},captureDiagnostics(){return null}});
         ` }));
     } }],
@@ -48,10 +74,11 @@ function fixture(options = {}) {
     let nextTimer = 0;
     const window = {
         peers,
+        viewerPeers: [],
         setTimeout(callback, delay) { timers.set(++nextTimer, { callback, delay }); return nextTimer; },
         clearTimeout(id) { timers.delete(id); },
     };
-    const context = vm.createContext({ window, performance });
+    const context = vm.createContext({ window, performance, document: { visibilityState: 'visible' } });
     vm.runInContext(bundle.outputFiles[0].text, context);
     const events = new Map(), requests = [], delayed = new Map(), warnings = [];
     const socket = { connected: true,
@@ -73,14 +100,34 @@ function fixture(options = {}) {
         timer.callback();
         return timer.delay;
     };
-    return {runtime, socket, events, requests, delayed, peers, timers, runTimer};
+    return {runtime, socket, events, requests, delayed, peers, timers, runTimer,
+        viewerPeers: window.viewerPeers, get viewerSfu() { return window.viewerSfu; }};
 }
 const stream = {getVideoTracks: () => [{getSettings: () => ({width: 1280, height: 720}), readyState: 'live'}]};
+
+test('fixed browser ceilings survive small capture windows and automatic sizes fit the encoder', async () => {
+    await Promise.all([
+        ['720p', 641, 479, 1280, 720], ['1440p', 641, 479, 2560, 1440],
+        ['auto', 1501, 901, 1500, 900], ['auto', 7680, 4320, 3840, 2160],
+        ['auto', 4320, 7680, 2160, 3840],
+    ].map(async ([preset, width, height, expectedWidth, expectedHeight]) => {
+        const { runtime, requests, delayed } = fixture();
+        const video = { readyState: 'live', getSettings: () => ({ width, height }) };
+        const start = runtime.publish({ getVideoTracks: () => [video] }, { resolutionPreset: preset, frameRate: 60 });
+        const { resolution } = requests.find(input => input.action === 'publish').quality;
+        assert.deepEqual([resolution.width, resolution.height], [expectedWidth, expectedHeight]);
+        delayed.get('publish')(null, { ok: true, sessionId: 'host', shareId: 'share' });
+        await start;
+        runtime.leave();
+    }));
+});
 
 test('cancelled publication safely handles a late acknowledgement and denied cleanup', async () => {
     const {runtime, requests, delayed} = fixture();
     const publishing = runtime.publish(stream, {frameRate: 30});
-    assert.equal(requests.find(input => input.action === 'publish').quality.maxAudioBitrate, 256_000);
+    const profile = requests.find(input => input.action === 'publish').quality;
+    assert.equal(profile.maxAudioBitrate, 256_000);
+    assert.equal(profile.maxBitrate, 50_000_000, 'automatic mode advertises an encoder ceiling of 50 Mbps');
     const cancelled = assert.rejects(publishing, /取消/);
     runtime.leave();
     delayed.get('publish')(null, {ok: true, sessionId: 'retired', shareId: 'old-share'});
@@ -217,5 +264,110 @@ test('a viewer leaving during a quality change does not roll back the other view
     assert.equal(peers.get('superseded').disposed, true);
     assert.equal(peers.get('remaining').profile.resolution.height, 720);
     assert.equal(peers.get('joining').profile.resolution.height, 720);
+    runtime.leave();
+});
+
+test('returning to automatic size reads the released track and retains its aspect ratio on bitrate edits', async () => {
+    let settings = { width: 1280, height: 720 };
+    let releaseCount = 0;
+    const track = { readyState: 'live', getSettings: () => settings, applyConstraints: async constraints => {
+        assert.equal(constraints.width.max, undefined);
+        releaseCount++;
+        settings = { width: 2561, height: 1081 };
+    } };
+    const capture = { getVideoTracks: () => [track] };
+    const { runtime, events, delayed, peers } = fixture();
+    const publishing = runtime.publish(capture, { resolutionPreset: '720p', frameRate: 30 });
+    delayed.get('publish')(null, { ok: true, sessionId: 'host', shareId: 'share' });
+    await publishing;
+    for (const phase of ['prepare', 'active']) events.get('piik:message')({ sessionId: 'host',
+        message: { type: 'route-update', revision: 1, phase, assignment: { childPeerIds: ['viewer'] },
+            candidate: { childPeerId: 'viewer', connectionId: 'edge' } } });
+    await runtime.updateWeb(capture, { resolutionPreset: 'auto', frameRate: 30 });
+    // Chromium's constrained settings can be smaller than the ceiling on a wide tab.
+    settings = { width: 2500, height: 1056 };
+    await runtime.updateWeb(capture, { resolutionPreset: 'auto', frameRate: 15, maxBitrate: 6_000_000 });
+    assert.equal(releaseCount, 1);
+    const { resolution, maxFramerate } = peers.get('viewer').profile;
+    assert.deepEqual([resolution.width, resolution.height, maxFramerate], [2560, 1080, 15]);
+    runtime.leave();
+});
+
+test('automatic routing requires comparable quality before committing a prepared direct route', async () => {
+    const { runtime, events, delayed, requests, viewerPeers } = fixture();
+    runtime.setSession({ roomId: 'lobby', peerId: 'viewer', voiceSessionGeneration: 1 });
+    await flush();
+    events.get('piik:shares')([{ id: 'share', peerId: 'publisher' }]);
+    delayed.get('watch')(null, { ok: true, sessionId: 'view' });
+    await flush();
+    const signal = message => events.get('piik:message')({ sessionId: 'view', message });
+    const assignment = { upstream: { kind: 'peer', peerId: 'host' }, childPeerIds: [] };
+    signal({ type: 'authenticated', peerId: 'viewer', routePolicy: { peerOnly: false }, routeRevision: 1,
+        routeAssignment: assignment, connectionId: 'current' });
+    const stats = probeResult => ({ connectionState: 'connected', metrics: { sampleTimestampMs: 1, probeResult } });
+    viewerPeers[0].onUpdate(stats('pending'));
+    for (const [revision, result] of [[2, 'rejected'], [3, 'approved']]) {
+        const connectionId = `candidate-${revision}`;
+        signal({ type: 'route-update', phase: 'prepare', revision, assignment,
+            candidate: { connectionId, qualityProbe: true } });
+        const candidate = viewerPeers.at(-1);
+        const reports = () => requests.map(request => request.message).filter(message => message?.revision === revision);
+        assert.equal(candidate.onFirstDecodedFrame(connectionId), false);
+        candidate.onUpdate(stats('pending'));
+        assert.ok(!reports().some(message => message.type === 'route-ready'));
+        candidate.onUpdate(stats(result));
+        if (result === 'approved') assert.equal(reports().find(message => message.type === 'route-ready')?.qualityApproved, true);
+        else assert.equal(reports().find(message => message.type === 'route-failed')?.connectionId, connectionId);
+    }
+    runtime.leave();
+});
+
+test('automatic return to direct uses fresh SFU samples and skips comparison only if the relay stops', async () => {
+    const scenario = fixture();
+    const { runtime, events, delayed, requests, viewerPeers } = scenario;
+    runtime.setSession({ roomId: 'lobby', peerId: 'viewer', voiceSessionGeneration: 1 });
+    await flush();
+    events.get('piik:shares')([{ id: 'share', peerId: 'publisher' }]);
+    delayed.get('watch')(null, { ok: true, sessionId: 'view' });
+    await flush();
+    const signal = message => events.get('piik:message')({ sessionId: 'view', message });
+    const relay = { upstream: { kind: 'sfu' }, sfuPublicationGeneration: 1, childPeerIds: [] };
+    const direct = { upstream: { kind: 'peer', peerId: 'host' }, childPeerIds: [] };
+    signal({ type: 'authenticated', peerId: 'viewer', routePolicy: { peerOnly: false }, routeRevision: 1,
+        routeAssignment: relay });
+    const sfu = scenario.viewerSfu;
+    sfu.onSfuStream({ ...stream, getAudioTracks: () => [] }, relay, true, 1);
+    sfu.onSfuUpdate({ sampleTimestampMs: 1000 }, 1);
+    const prepare = revision => {
+        const id = `direct-${revision}`;
+        signal({ type: 'route-update', phase: 'prepare', revision, assignment: direct,
+            candidate: { connectionId: id, qualityProbe: false } });
+        const peer = viewerPeers.at(-1);
+        assert.equal(peer.onFirstDecodedFrame(id), false);
+        const reports = type => requests.map(request => request.message)
+            .find(message => message?.revision === revision && message.type === type);
+        assert.equal(reports('route-ready'), undefined);
+        return { peer, reports };
+    };
+    const sample = (probeResult, incumbentTimestamp) => ({ connectionState: 'connected',
+        metrics: { sampleTimestampMs: incumbentTimestamp + 50, incumbentTimestamp, probeResult } });
+
+    const poor = prepare(2);
+    sfu.onSfuUpdate({ sampleTimestampMs: 2000 }, 1);
+    poor.peer.onUpdate(sample('rejected', 2000));
+    assert.equal(poor.reports('route-failed')?.connectionId, 'direct-2');
+    assert.equal(poor.reports('route-ready'), undefined);
+
+    const good = prepare(3);
+    sfu.onSfuUpdate({ sampleTimestampMs: 3000 }, 1);
+    good.peer.onUpdate(sample('approved', 3000));
+    assert.equal(good.reports('route-ready')?.qualityApproved, true);
+
+    const rescue = prepare(4);
+    sfu.onSfuUpdate(null, 0);
+    assert.equal(rescue.reports('route-ready'), undefined);
+    sfu.onSfuUpdate(null, 1);
+    assert.ok(rescue.reports('route-ready'));
+    assert.equal(rescue.reports('route-ready').qualityApproved, undefined);
     runtime.leave();
 });

@@ -69,10 +69,9 @@ const ICONS = Object.freeze({
         ['path', { d: 'M4 10v4h4l5 4V6l-5 4H4Z' }],
         ['path', { d: 'M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11' }],
     ],
-    'volume-x': [
-        ['path', { d: 'M4 10v4h4l5 4V6l-5 4H4Z' }],
-        ['line', { x1: 17, y1: 9, x2: 22, y2: 14 }],
-        ['line', { x1: 22, y1: 9, x2: 17, y2: 14 }],
+    'volume-off': [
+        ['path', { d: 'M9 9l4-3v7m0 4v1l-5-4H4v-4h4M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 1.8 8.3' }],
+        ['line', { x1: 3, y1: 3, x2: 21, y2: 21 }],
     ],
     'screen-share': [
         ['rect', { x: 3, y: 4, width: 18, height: 13, rx: 2 }],

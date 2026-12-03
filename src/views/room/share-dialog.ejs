@@ -30,7 +30,7 @@
                 </select></label>
                 <label class="share-field"><span>流畅度</span><select id="screenShareFrameRate" data-screen-share-frame-rate><option value="15">15 帧/秒</option><option value="30">30 帧/秒</option><option value="60" selected>60 帧/秒</option></select></label>
                 <% if (piikPrototype) { %>
-                <label class="share-field share-bitrate-field"><span>目标码率上限</span><select data-screen-share-bitrate><option value="3000000">3 Mbps</option><option value="6000000">6 Mbps</option><option value="10000000">10 Mbps</option><option value="15000000" selected>15 Mbps</option></select></label>
+                <label class="share-field share-bitrate-field"><span>目标码率上限</span><select data-screen-share-bitrate><option value="0" selected>自适应（最高 50 Mbps）</option><option value="3000000">3 Mbps</option><option value="6000000">6 Mbps</option><option value="10000000">10 Mbps</option><option value="15000000">15 Mbps</option></select></label>
                 <% } %>
             </div>
         </section>
@@ -51,6 +51,13 @@
             <% } %>
         </section>
         <div class="share-extra-settings">
+            <% if (piikPrototype) { %>
+            <%# The route rule is secondary to choosing a source. Reuse the existing share field and dialog tokens. %>
+            <label class="share-field"><span>转发规则</span><select data-screen-share-route-mode>
+                <option value="p2p" <%= piikCapabilities?.sfuOnly ? 'disabled' : 'selected' %>>仅 P2P</option>
+                <option value="auto" <%= piikCapabilities?.sfuOnly ? 'selected' : '' %> <%= piikCapabilities?.sfu ? '' : 'disabled' %>><%= piikCapabilities?.sfuOnly ? '服务器转发' : piikCapabilities?.sfu ? '直连优先，异常时转发' : '自动转发（服务器暂未启用）' %></option>
+            </select></label>
+            <% } %>
             <label class="share-field" data-share-mode-row><span>画面偏好</span><select data-screen-share-mode><option value="game" selected>流畅优先</option><option value="detail">文字清晰优先</option></select></label>
             <label class="share-field"><span>视频编码</span><select data-screen-share-codec><option value="auto" selected>自动</option><option value="av1">AV1 优先（实验）</option><option value="h264">H.264 优先</option><option value="vp8">VP8</option></select></label>
             <label class="share-field" <%= piikPrototype ? 'hidden' : '' %>><span>服务器启动码率</span><select data-screen-share-start-bitrate><option value="browser" selected>默认</option><option value="1500">1.5 Mbps</option><option value="5500">5.5 Mbps</option></select></label>

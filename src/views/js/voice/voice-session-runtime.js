@@ -71,6 +71,14 @@
         [STATES.DISPOSED]: [],
     };
 
+    const RETRY_ON_RECONNECT = new Set([
+        'ice-configuration-unavailable',
+        'peer-recovery-failed',
+        'socket-disconnected',
+        'voice-join-failed',
+        'voice-peer-unverified',
+    ]);
+
     const classifyPeerError = (error) => {
         const type = error?.type || 'unknown';
         if (type === 'peer-unavailable' || type === 'webrtc') {
@@ -210,7 +218,7 @@
         };
 
         const socketDisconnected = (reason = 'transport-close') => {
-            if (state === STATES.DISPOSED || desiredVoiceState !== 'joined') {
+            if (!ALLOWED[state].includes(STATES.RECONNECTING_SOCKET) && state !== STATES.RECONNECTING_SOCKET) {
                 return false;
             }
             if (state === STATES.RECONNECTING_SOCKET) {
@@ -223,11 +231,13 @@
         };
 
         const socketConnected = (reason = 'socket-connect') => {
-            if (state === STATES.DISPOSED || desiredVoiceState !== 'joined') {
+            if (desiredVoiceState !== 'joined') {
                 return false;
             }
-            transition(STATES.RESTORING, reason);
-            return true;
+            if (state === STATES.FAILED && (!RETRY_ON_RECONNECT.has(failureReason) || !retry(reason))) {
+                return false;
+            }
+            return transition(STATES.RESTORING, reason);
         };
 
         const peerDisconnected = (reason = 'peer-disconnected') => {
@@ -238,12 +248,11 @@
                 debug('peer-disconnect-duplicate', { reason });
                 return true;
             }
-            transition(STATES.RECONNECTING_PEER, reason);
-            return true;
+            return transition(STATES.RECONNECTING_PEER, reason);
         };
 
         const peerRecreated = (nextPeerId) => {
-            if (state === STATES.DISPOSED || desiredVoiceState !== 'joined') {
+            if (desiredVoiceState !== 'joined' || (state !== STATES.RESTORING && !ALLOWED[state].includes(STATES.RESTORING))) {
                 return false;
             }
             advanceEpoch('peer-recreated');
@@ -274,7 +283,7 @@
             if (
                 eventEpoch !== epoch ||
                 desiredVoiceState !== 'joined' ||
-                state === STATES.DISPOSED ||
+                (state !== STATES.JOINED && !ALLOWED[state].includes(STATES.JOINED)) ||
                 !Number.isInteger(nextGeneration) ||
                 nextGeneration <= 0 ||
                 !nextPeerId
@@ -296,13 +305,13 @@
             return transition(STATES.FAILED, reason);
         };
 
-        const retry = () => {
+        const retry = (reason = 'manual-retry') => {
             if (state !== STATES.FAILED || desiredVoiceState !== 'joined') {
                 return false;
             }
-            advanceEpoch('manual-retry');
+            advanceEpoch(reason);
             failureReason = undefined;
-            return transition(STATES.JOINING, 'manual-retry');
+            return transition(STATES.JOINING, reason);
         };
 
         return {

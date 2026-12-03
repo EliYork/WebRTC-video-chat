@@ -6,6 +6,8 @@
 
 > 当前定位是轻量自用工具，不是带账号、持久化身份、房间权限或服务等级承诺的完整会议平台。
 
+生产运维入口见 [统一部署指南](docs/DEPLOYMENT.md)。版本和历史发布见 [发布记录](docs/RELEASE.md)。
+
 ## 功能特性
 
 - 五个服务端固定频道：`lobby`、`game`、`project`、`screen`、`idle`；访问 `/` 会跳转到 `/room/lobby`。
@@ -124,40 +126,13 @@ npm run dev
 
 当 `USE_HTTPS=true` 时，可成对指定 `TLS_KEY_FILE`、`TLS_CERT_FILE`；两项留空时仍读取 `cert/selfsigned.key` 与 `cert/selfsigned.crt`。证书无法读取、格式损坏或与私钥不匹配时启动失败，不会降级到 HTTP。现有 Nginx/宝塔终止 TLS 的部署继续使用 `USE_HTTPS=false`。
 
-TURN 默认不启用。配置后，服务器通过当前 Socket.IO 连接按需签发带到期时间的临时用户名和密码，房间 HTML 不包含 TURN 地址或凭据。共享密钥不发给浏览器；已有通话不会因刷新配置重建。部分配置或无效值会阻止服务启动。此功能面向固定频道的匿名连接，房间校验不是账号认证；签发有每 socket 和全进程限流，中继服务仍须另设带宽与会话配额。配置及验收见 [发布说明](docs/RELEASE.md#可选-turn-中继)。
+TURN 默认不启用。配置后，服务器通过当前 Socket.IO 连接按需签发带到期时间的临时用户名和密码，房间 HTML 不包含 TURN 地址或凭据。共享密钥不发给浏览器；已有通话不会因刷新配置重建。部分配置或无效值会阻止服务启动。此功能面向固定频道的匿名连接，房间校验不是账号认证；签发有每 socket 和全进程限流，中继服务仍须另设带宽与会话配额。配置及验收见 [发布说明](docs/DEPLOYMENT.md#turn-配置)。
 
 `GET /healthz` 是进程存活检查，返回 HTTP 200，响应中的 `mediaReady` 单独表示媒体服务就绪状态。`GET /readyz` 在媒体服务未就绪时返回 503，就绪时返回 200；两者均禁止缓存。传统模式要求配置有效，且启用的 SFU 已启动并未处于资源异常状态；Piik 模式检查其内部健康接口。显式关闭 SFU 的 P2P 模式可就绪。这些检查不证明公网 ICE/TURN、声音听感或屏幕画质。
 
 ## 生产部署
 
-只安装生产依赖并启动一个明确命名的 PM2 进程：
-
-```bash
-npm install --omit=dev
-pm2 start src/server.js --name replace-with-your-process-name
-pm2 save
-```
-
-请把 `replace-with-your-process-name` 替换成你的真实、唯一进程名，后续 `restart`、日志与监控都使用该名称。`.env` 至少应明确设置 `PORT`、`USE_HTTPS` 和 `ENV=production`。
-
-Nginx 必须使用 HTTP/1.1 并保留 WebSocket Upgrade；同一反代应覆盖普通页面、Socket.IO 的 `/socket.io/` 和 PeerJS 的 `/peerjs/`：
-
-```nginx
-location / {
-    proxy_pass http://127.0.0.1:3000;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-}
-```
-
-- 对 `src/server.js`、`src/utils/`、实时协议、服务端渲染入口 EJS 或依赖的修改，部署后重启 PM2。
-- 只修改由 Express 静态提供的前端 JS/CSS 时通常不需要重启 Node，但浏览器应强制刷新并清理旧缓存。
-- HTTPS 是摄像头、麦克风和屏幕共享在非 localhost 环境正常工作的必要前提。
-- 部署后应真实验证 `/socket.io/` 与 `/peerjs/` 的 Upgrade；`Invalid frame header` 通常需要单独排查 Nginx/宝塔的 WebSocket 转发链路。
+晓语音生产发布在干净的 `master` 上执行 `npm run release -- deploy`。范围预览、Tag、生产验证和回滚见 [统一部署指南](docs/DEPLOYMENT.md)。
 
 ## 测试
 

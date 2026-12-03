@@ -1,5 +1,7 @@
 # 晓语音 · Windows x64
 
+开发者发布 Windows 客户端使用 `npm run release -- deploy --scope windows`，范围和回滚以 [统一部署指南](../../docs/DEPLOYMENT.md) 为准。
+
 下载 **晓语音-Setup-0.1.12-x64.exe** 并双击，为当前用户安装（不需要管理员权限）。之后双击桌面 **晓语音**。客户端默认连接 **https://voice.eliyork.com/room/lobby**，与普通浏览器共享频道、成员、聊天与语音。已安装的 0.1.11 使用同一更新源，保留现有 AppData 配置。
 
 不需要 Node、Go 或 PowerShell。旧 0.1.0 ZIP 需要先退出，再手动安装一次新版；旧目录可以保留。用户配置继续保存在 AppData。发布 ZIP 内包含安装包及更新元数据，不再是解压即用的便携目录。客户端内置 Electron/Chromium 与 Piik App/WGC 原生组件；网页无 Node 权限。客户端的受信房间主页面可按频道设置使用麦克风和摄像头。设备访问仍受 Windows 隐私设置约束。

@@ -32,7 +32,7 @@ export function summarizeDiagnosticSample(state) {
     add(result, '连接', rows(state.连接, 10).map(connection));
     add(result, '共享', rows(state.共享, 4).map(share => {
         const result = pick(share, '视频序号 角色 观看路径 播放指标状态');
-        add(result, '目标', pick(share.共享目标, 'maxBitrate frameRate resolutionPreset'));
+        add(result, '目标', pick(share.共享目标, 'maxBitrate frameRate resolutionPreset routeMode'));
         add(result, '播放', pick(share.播放画面, '提交合成器帧率 区间播放丢帧 最近帧收齐到提交_ms 暂停 页面后台 预览隐藏'));
         add(result, '连接', rows(share.连接, 4).map(connection));
         return result;

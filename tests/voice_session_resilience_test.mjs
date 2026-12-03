@@ -100,16 +100,37 @@ test('leave during join and disposed sessions reject every late callback', () =>
     assert.equal(runtime.isCurrent(disposedEpoch), false);
 });
 
-test('failed voice recovery can only restart through an explicit manual retry', () => {
+test('a permanent voice error stays failed until an explicit retry', () => {
     const runtime = sessionApi.createSessionRuntime();
-    runtime.join('lobby');
-    runtime.fail('max-attempts');
+    const epoch = runtime.join('lobby');
+    runtime.fail('peer-invalid-key');
+    assert.equal(runtime.socketDisconnected(), false);
+    assert.equal(runtime.socketConnected(), false);
+    assert.equal(runtime.peerRecreated('late-peer'), false);
+    assert.equal(runtime.markJoined({ epoch, peerId: 'late-peer', serverGeneration: 1 }), false);
+    assert.equal(runtime.getSnapshot().failureReason, 'peer-invalid-key');
+    assert.equal(runtime.getSnapshot().epoch, epoch);
     assert.equal(runtime.getSnapshot().state, 'failed');
     assert.equal(runtime.retry(), true);
     assert.equal(runtime.getSnapshot().state, 'joining');
     assert.equal(runtime.retry(), false);
     assert.equal(runtime.transition('idle', 'illegal'), false);
     assert.equal(runtime.getSnapshot().state, 'joining');
+});
+
+test('socket reconnection retries a transient voice failure with a fresh epoch', () => {
+    const runtime = sessionApi.createSessionRuntime();
+    const epoch = runtime.join('lobby');
+    runtime.peerDisconnected();
+    runtime.fail('peer-recovery-failed');
+    assert.equal(runtime.socketDisconnected(), false);
+    assert.equal(runtime.socketConnected(), true);
+    const resumed = runtime.getSnapshot();
+    assert.equal(resumed.state, 'restoring');
+    assert.equal(resumed.failureReason, undefined);
+    assert.ok(resumed.epoch > epoch);
+    assert.equal(runtime.markJoined({ epoch, peerId: 'old', serverGeneration: 1 }), false);
+    assert.equal(runtime.markJoined({ epoch: resumed.epoch, peerId: 'restored', serverGeneration: 2 }), true);
 });
 
 test('PeerJS errors are classified by call scope, recoverability and strategy', () => {
@@ -232,6 +253,24 @@ test('retry pauses offline, online wakes once, success resets and leave cancels 
     assert.equal(controller.cancel('user-leave'), true);
     assert.equal((await cancelled).cancelled, true);
     assert.equal(timers.tasks.size, 0);
+});
+
+test('retry controller replaces work tied to a stale voice epoch', async () => {
+    const timers = new FakeTimers();
+    const retryApi = loadBrowserApi(
+        '../src/views/js/voice/voice-retry-controller.js',
+        'VoiceRetryController',
+        { clearTimeout: timers.clear, setTimeout: timers.set }
+    );
+    const controller = retryApi.createRetryController({
+        clearTimer: timers.clear,
+        setTimer: timers.set,
+    });
+    const old = controller.run({ epoch: 7, task: () => assert.fail('stale recovery ran') });
+    const next = controller.run({ epoch: 8, task: () => true });
+    assert.equal((await old).reason, 'epoch-changed');
+    await timers.runAll();
+    assert.equal((await next).ok, true);
 });
 
 test('retry controller starts a fresh attempt count on a new run after exhaustion', async () => {

@@ -7,6 +7,7 @@ for (const key of `共享音频采集 捕获来源 音频轨道数 排除通话�
 
 for (const key of `降噪模型 模型回退 模型预检p95_ms`.split(' ')) keys.add(key);
 keys.add('原生共享音频');
+keys.add('routeMode');
 for (const key of ['quality', 'rttMs', 'lossPercent', 'jitterMs']) keys.add(key);
 for (const key of `ICE测量 本机ICE类型 对端ICE类型 区间本机发包错误丢弃 区间发包 区间收包 区间丢包 区间重传包 对端报告丢包率_% 对端报告间隔_ms 原生边缘状态 原生边缘限速原因 原生边缘估计发送预算_kbps`.split(' ')) keys.add(key);
 
@@ -28,7 +29,8 @@ export function sanitizeVoiceDiagnostic(value) {
         if (typeof item === 'string') return item.slice(0, 160);
         if (Array.isArray(item)) return item.slice(0, 250).map((row) => visit(row, depth + 1));
         if (!item || typeof item !== 'object') return null;
-        return Object.fromEntries(Object.entries(item).filter(([key]) => keys.has(key))
+        return Object.fromEntries(Object.entries(item).filter(([key, row]) =>
+            keys.has(key) && (key !== 'routeMode' || row === 'p2p' || row === 'auto'))
             .map(([key, row]) => [key, visit(row, depth + 1)]));
     };
     const result = visit(value, 0);

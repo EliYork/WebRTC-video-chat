@@ -188,6 +188,7 @@ function beginShutdown() {
             panels?.close();
         } finally {
             await stopNative();
+            if (!process.exitCode) updates?.installOnExit();
         }
     }).catch(error => log(`shutdown-failed ${error.message}`));
     return shutdown;
@@ -416,6 +417,10 @@ else {
                     throw Error('Update action denied');
                 return updates?.[action]();
             });
+            ipcMain.handle('voice:release-notice', (event, version) => {
+                if (!allowedFrame(event)) throw Error('Update notice denied');
+                updates?.notice(version);
+            });
             const sendUpdateState = ({ status, version, busy, progress, error }) => {
                 if (!mainWindow.isDestroyed() && trusted(mainWindow.webContents.getURL()))
                     mainWindow.webContents.send('voice:update-state', {
@@ -492,6 +497,7 @@ else {
                     app,
                     window: () => mainWindow,
                     log,
+                    preferences: windowPreferences,
                     prepareInstall: () => nativeRuntime.suspendForInstall(),
                     recoverInstall: async () => {
                         if (quitting) return false;

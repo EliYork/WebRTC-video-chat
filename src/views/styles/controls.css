@@ -332,8 +332,16 @@
     color: var(--muted);
 }
 
-#buttons :is(#toggleAudio, #toggleVideo, #toggleOutput).is-off:not(:disabled) > :is(svg, i) {
+#buttons :is(#shareScreen, #toggleAudio, #toggleVideo, #toggleOutput).is-off > :is(svg, i) {
     color: var(--danger);
+}
+.media-dock-icon-slash { position: relative; }
+.media-dock-icon-slash::after {
+    position: absolute;
+    inset: 50% -1px auto;
+    border-top: 2px solid currentColor;
+    transform: rotate(45deg);
+    content: '';
 }
 
 #buttons button:hover,

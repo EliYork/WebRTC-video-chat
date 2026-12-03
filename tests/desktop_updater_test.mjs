@@ -248,3 +248,51 @@ test('startup and periodic checks both publish a ready update without downloadin
     } finally { f.controller.stop(); }
     assert.deepEqual(cleared, [1, 2]);
 });
+
+test('release notification checks the configured feed once without opting into a download', async () => {
+    const callbacks = new Map();
+    const f = fixture({ noticeDelay: () => 123, timers: {
+        setTimeout: (fn, delay) => { callbacks.set(delay, fn); return delay; },
+        clearTimeout: id => callbacks.delete(id), setInterval: () => 0, clearInterval() {},
+    } });
+    try {
+        f.controller.notice('https://example.invalid');
+        f.controller.notice('0.1.3');
+        assert.equal(callbacks.has(123), false);
+        f.controller.notice('0.1.4');
+        const queued = callbacks.get(123);
+        f.controller.notice('0.1.4');
+        assert.equal(callbacks.get(123), queued);
+        queued();
+        f.available();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(f.checks, 1);
+        assert.equal(f.downloads, 0);
+        assert.equal(f.controller.snapshot().mode, '');
+    } finally { f.controller.stop(); }
+});
+
+test('only the exit policy installs a verified update on shutdown', async () => {
+    let mode = 'download';
+    const f = fixture({ preferences: { getUpdateMode: () => mode, setUpdateMode: value => { mode = value; } } });
+    try {
+        const check = f.controller.check();
+        f.available();
+        await check;
+        assert.equal(f.downloads, 1);
+        f.updater.install = (...args) => { f.order.push(args); return true; };
+        f.controller.setMode('on-exit');
+        f.controller.installOnExit();
+        assert.deepEqual(f.order, []);
+        f.updater.emit('update-downloaded', { version: '0.1.4' });
+        f.download.resolve();
+        await new Promise(resolve => setImmediate(resolve));
+        f.controller.setMode('manual');
+        f.controller.installOnExit();
+        assert.deepEqual(f.order, []);
+        f.controller.setMode('on-exit');
+        f.controller.stop();
+        f.controller.installOnExit();
+        assert.deepEqual(f.order, [[true, false]]);
+    } finally { f.controller.stop(); }
+});

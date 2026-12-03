@@ -353,13 +353,13 @@ screenSfuRuntime = (usingPiik ? window.PiikScreenMedia : window.VoiceScreenSfuRu
             );
         });
     },
-    onRemoteStream: ({ peerId, stream, publicationId, trackRoles }) => {
+    onRemoteStream: ({ peerId, stream, publicationId, trackRoles, route }) => {
         callDiagnostics?.record('观看路径切换', {
             参与者序号: voicePeerRegistry.getPeerIds().indexOf(peerId) + 1,
-            路径: usingPiik ? 'Piik P2P' : stream ? 'SFU' : 'P2P（等待画面确认）',
+            路径: usingPiik ? route || 'Piik P2P' : stream ? 'SFU' : 'P2P（等待画面确认）',
             状态: stream ? '已接入' : '已移除',
         });
-        if (stream) remoteScreenSfuSources.set(peerId, { stream, publicationId, trackRoles });
+        if (stream) remoteScreenSfuSources.set(peerId, { stream, publicationId, trackRoles, route });
         else if (remoteScreenSfuSources.get(peerId)?.publicationId === publicationId) remoteScreenSfuSources.delete(peerId);
         if (voiceMediaTargets.has(peerId)) renderRemoteMedia(peerId, voicePeerRegistry.getQualitySource(peerId)?.stream);
     },
@@ -422,7 +422,7 @@ const getDiagnosticQualitySource = (peerId) => {
             outputGain: remoteAudioGain.getSnapshot(),
             ...(serverSource ? { pc: serverSource.pc } : {}),
             serverHealth: serverSource?.serverHealth,
-            screenRoute: usingPiik ? 'Piik P2P' : serverSource ? '服务器转发' : 'P2P',
+            screenRoute: usingPiik ? remoteScreenSfuSources.get(peerId)?.route || 'Piik P2P' : serverSource ? '服务器转发' : 'P2P',
             routeControl: usingPiik ? undefined : {
                 get: () => screenSfuRuntime.getReceiveRoute(peerId),
                 change: (mode) => screenSfuRuntime.setReceiveRoute(peerId, mode),
@@ -598,6 +598,8 @@ const getMediaDockSnapshot = () => {
         browserScreenShareSupported: typeof navigator.mediaDevices?.getDisplayMedia === 'function',
         callDurationMs: callStartedAt ? Date.now() - callStartedAt : 0,
         cameraEnabled: hasLiveCameraTrack(),
+        cameraIntent: cameraOperation.desired,
+        cameraIntentOnly: !actualVoiceJoined && session.state !== 'disposed',
         cameraError: mediaErrors.camera,
         cameraPending: Boolean(cameraOperation.promise),
         cameraPermissionState:
@@ -614,7 +616,7 @@ const getMediaDockSnapshot = () => {
         mediaErrors,
         microphoneControlsAvailable: session.state !== 'disposed',
         microphoneIntentOnly: session.desiredVoiceState !== 'joined',
-        microphoneEnabled: session.desiredVoiceState !== 'joined' ? microphoneOperation.desired : Boolean(
+        microphoneEnabled: (!actualVoiceJoined && !microphoneTrack) ? microphoneOperation.desired : Boolean(
             microphoneTrack?.readyState === 'live' && microphoneTrack.enabled &&
             audioProcessingRuntime.diagnostics(myVideoStream)?.sourceLive !== false
         ),
@@ -1360,13 +1362,14 @@ async function requestVoiceSnapshot(reason = 'reconcile') {
     }
 }
 
-const restoreServerVoiceOwner = (reason = 'restore') => {
+const restoreServerVoiceOwner = (reason = 'restore', { replaceUnverifiedPeer = false } = {}) => {
     const session = voiceSessionRuntime.getSnapshot();
     const peer = currentPeer;
     if (
         session.desiredVoiceState !== 'joined' ||
         !session.roomId ||
-        !peer ||
+        !peer?.open ||
+        peer.disconnected ||
         peer.destroyed ||
         !localPeerId ||
         !socket?.connected
@@ -1377,40 +1380,37 @@ const restoreServerVoiceOwner = (reason = 'restore') => {
         return activeVoiceRestore.promise;
     }
 
+    if (!voiceSessionRuntime.markRestoring(reason)) return Promise.resolve(false);
     peerRetryController.cancel('voice-restore-started');
-    voiceSessionRuntime.markRestoring(reason);
     const epoch = session.epoch;
     const roomId = session.roomId;
-    const restorePromise = emitWithAck(socket, 'voice:join', [
+    const activeSocket = socket;
+    const peerId = localPeerId;
+    const isCurrent = () => voiceSessionRuntime.isCurrent(epoch) &&
+        activeVoiceRestore?.promise === restorePromise &&
+        peer === currentPeer && peer.open && !peer.disconnected && !peer.destroyed &&
+        socket === activeSocket && activeSocket.connected;
+    const restorePromise = emitWithAck(activeSocket, 'voice:join', [
         {
             clientSessionEpoch: epoch,
-            peerId: localPeerId,
+            peerId,
             peerToken: peerLifecycleMetadata.get(peer)?.token,
             roomId,
         },
     ])
         .then(async (result) => {
-            if (
-                !result?.ok ||
-                !voiceSessionRuntime.isCurrent(epoch) ||
-                peer !== currentPeer ||
-                peer.destroyed
-            ) {
-                if (
-                    !result?.ok &&
-                    voiceSessionRuntime.isCurrent(epoch) &&
-                    peer === currentPeer &&
-                    !peer.destroyed
-                ) {
-                    voiceSessionRuntime.fail(
-                        result?.reason || 'voice-join-rejected'
-                    );
+            if (!isCurrent()) return false;
+            if (!result?.ok) {
+                if (replaceUnverifiedPeer && result?.reason === 'voice-peer-unverified') {
+                    void schedulePeerRecovery('recreate', result.reason);
+                } else {
+                    voiceSessionRuntime.fail(result?.reason || 'voice-join-rejected');
                 }
                 return false;
             }
 
             await iceConfigRuntime.prepare();
-            if (!voiceSessionRuntime.isCurrent(epoch) || peer !== currentPeer || peer.destroyed) return false;
+            if (!isCurrent()) return false;
             const firstJoin = !joinedVoiceRoomId;
             joinedVoiceRoomId = roomId;
             selectedVoiceRoomId = roomId;
@@ -1420,7 +1420,7 @@ const restoreServerVoiceOwner = (reason = 'restore') => {
             if (
                 !voiceSessionRuntime.markJoined({
                     epoch,
-                    peerId: localPeerId,
+                    peerId,
                     serverGeneration: result.voiceSessionGeneration,
                 })
             ) {
@@ -1451,7 +1451,7 @@ const restoreServerVoiceOwner = (reason = 'restore') => {
             return true;
         })
         .catch((error) => {
-            if (voiceSessionRuntime.isCurrent(epoch) && socket?.connected) {
+            if (isCurrent()) {
                 voiceSessionRuntime.fail('voice-join-failed');
             }
             voiceMediaDebug.record({
@@ -1532,17 +1532,16 @@ const ensureSocket = () => {
             updateMobileTileView();
         }
     );
+    socket.on('desktop:release', (version) => {
+        window.EliYorkDesktop?.noticeAvailableUpdate?.(version)?.catch(() => {});
+    });
     socket.on('connect', () => {
         void iceConfigRuntime.reconnect().catch(() => {});
         const transport = socket.io?.engine?.transport?.name || 'unknown';
         voiceMediaDebug.record({ event: 'socket-connect', transport });
         chatPanelRuntime?.setConnectionState('connected');
         chatPanelRuntime?.rejoinCurrentRoom();
-        if (voiceSessionRuntime.socketConnected('socket-connect')) {
-            if (currentPeer && !currentPeer.destroyed) void restoreServerVoiceOwner('socket-connect');
-            else if (pendingPeerCreation?.epoch !== voiceSessionRuntime.getSnapshot().epoch)
-                void schedulePeerRecovery('recreate', 'socket-connect-before-peer');
-        }
+        resumeVoiceSignaling('socket-connect');
         socket.io?.engine?.once?.('upgrade', (nextTransport) => {
             voiceMediaDebug.record({
                 event: 'socket-transport-upgrade',
@@ -1621,18 +1620,7 @@ const setVoiceTargetRoom = (roomId) => {
 
     if (joinedVoiceRoomId === roomId) {
         if (voiceSessionRuntime.getSnapshot().state === 'failed') {
-            if (voiceSessionRuntime.retry()) {
-                rebindLiveLocalTrackEndedHandlers();
-                if (!socket?.connected) {
-                    socket?.connect?.();
-                }
-                if (!currentPeer || currentPeer.destroyed) {
-                    void schedulePeerRecovery('recreate', 'manual-retry');
-                } else if (socket?.connected) {
-                    void restoreServerVoiceOwner('manual-retry');
-                }
-            }
-            return true;
+            return retryVoiceSession();
         }
         console.info(`Already in voice channel ${getChannelName(roomId)}.`);
         return false;
@@ -2233,8 +2221,10 @@ const updateScreenP2pBudget = () => {
     const directViewers = [...voiceMediaTargets].filter((id) => !screenSfuRuntime?.usesServer(id)).length;
     const total = window.voiceScreenSfuConfig?.p2pBudget || 24000000;
     const serverUplink = screenSfuRuntime?.getUplinkBitrate() || 0;
-    const maxBitrate = directViewers <= 2 && !serverUplink ? 27000000 : Math.max(1000000, Math.floor((total - serverUplink) / Math.max(1, directViewers)));
-    window.VoiceScreenSendPolicy.register(track, { ...currentScreenShareSession?.shareOptions, maxBitrate });
+    const options = currentScreenShareSession?.shareOptions;
+    const maxBitrate = serverUplink ? Math.min(options?.maxBitrate ?? Infinity,
+        Math.max(1000000, Math.floor((total - serverUplink) / Math.max(1, directViewers)))) : options?.maxBitrate;
+    window.VoiceScreenSendPolicy.register(track, { ...options, maxBitrate });
 };
 
 const setLocalVideoStream = (stream) => {
@@ -2471,6 +2461,13 @@ const startCamera = async (
 const toggleCamera = async (peer) => {
     const currentCameraTrack = cameraStream?.getVideoTracks()[0];
     const cameraOperation = mediaOperationController.getSnapshot('camera');
+    const session = voiceSessionRuntime.getSnapshot();
+    if (session.desiredVoiceState !== 'joined') {
+        mediaOperationController.setDesired('camera', !cameraOperation.desired);
+        voiceStatusView.clearMediaError('camera');
+        notifyMediaDock();
+        return true;
+    }
 
     if ((cameraOperation.promise && cameraOperation.desired) ||
         currentCameraTrack?.readyState === 'live') {
@@ -3237,7 +3234,7 @@ const waitForPeerOpen = (peer, { reconnect = false, timeoutMs = 4000 } = {}) =>
         peer.on?.('open', handleOpen);
         peer.on?.('error', handleFailure);
         peer.on?.('close', handleFailure);
-        if (reconnect) {
+        if (reconnect && peer.disconnected) {
             try {
                 peer.reconnect?.();
             } catch {
@@ -3256,10 +3253,11 @@ const schedulePeerRecovery = (strategy, reason) => {
     ) {
         return Promise.resolve(false);
     }
+    if (session.state !== 'reconnecting-peer') activeVoiceRestore = undefined;
     voiceSessionRuntime.peerDisconnected(reason);
     return peerRetryController.run({
         epoch: session.epoch,
-        task: async () => {
+        task: async ({ attempt }) => {
             const currentSession = voiceSessionRuntime.getSnapshot();
             if (
                 currentSession.desiredVoiceState !== 'joined' ||
@@ -3267,7 +3265,12 @@ const schedulePeerRecovery = (strategy, reason) => {
             ) {
                 return false;
             }
+            if (currentPeer?.open && !currentPeer.disconnected && !currentPeer.destroyed && strategy === 'reconnect') {
+                await restoreServerVoiceOwner(reason, { replaceUnverifiedPeer: true });
+                return true;
+            }
             if (
+                attempt === 1 &&
                 strategy === 'reconnect' &&
                 currentPeer &&
                 !currentPeer.destroyed
@@ -3276,6 +3279,7 @@ const schedulePeerRecovery = (strategy, reason) => {
             }
             const retiredPeer = currentPeer;
             currentPeer = undefined;
+            localPeerId = undefined;
             clearIncomingVoiceAuthorization();
             retiredPeer?.destroy?.();
             voicePeerRegistry.teardown('peer-recreate');
@@ -3299,6 +3303,51 @@ const schedulePeerRecovery = (strategy, reason) => {
     });
 };
 
+const resumeVoiceSignaling = (reason) => {
+    if (!socket?.connected || navigator.onLine === false) return;
+    const previousEpoch = voiceSessionRuntime.getSnapshot().epoch;
+    if (!voiceSessionRuntime.socketConnected(reason)) return;
+    const { epoch } = voiceSessionRuntime.getSnapshot();
+    if (epoch !== previousEpoch) rebindLiveLocalTrackEndedHandlers();
+    if (currentPeer?.open && !currentPeer.disconnected && !currentPeer.destroyed) {
+        void restoreServerVoiceOwner(reason, { replaceUnverifiedPeer: true });
+    } else if (pendingPeerCreation?.epoch !== epoch) {
+        void schedulePeerRecovery(currentPeer && !currentPeer.destroyed ? 'reconnect' : 'recreate', reason);
+    }
+};
+
+const retryVoiceSession = () => {
+    if (!voiceSessionRuntime.retry()) return false;
+    rebindLiveLocalTrackEndedHandlers();
+    const activeSocket = ensureSocket();
+    if (activeSocket.connected) resumeVoiceSignaling('manual-retry');
+    else activeSocket.connect();
+    return true;
+};
+
+let peerLibraryLoad;
+const loadPeerLibrary = () => {
+    if (typeof window.Peer === 'function') return Promise.resolve(window.Peer);
+    if (peerLibraryLoad) return peerLibraryLoad;
+    peerLibraryLoad = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        const finish = () => {
+            window.clearTimeout(deadline);
+            script.onload = script.onerror = null;
+            if (typeof window.Peer === 'function') resolve(window.Peer);
+            else {
+                script.remove();
+                reject(new Error('peer-library-unavailable'));
+            }
+        };
+        const deadline = window.setTimeout(finish, 10000);
+        script.onload = script.onerror = finish;
+        script.src = '/vendor/peerjs/peerjs.min.js';
+        document.head.append(script);
+    }).finally(() => { peerLibraryLoad = undefined; });
+    return peerLibraryLoad;
+};
+
 let pendingPeerCreation;
 const createPeerInstance = (roomToJoin, options) => {
     const epoch = voiceSessionRuntime.getSnapshot().epoch;
@@ -3311,7 +3360,7 @@ const createPeerInstance = (roomToJoin, options) => {
 };
 const createPreparedPeerInstance = async (roomToJoin, { recreate = false } = {}) => {
     const session = voiceSessionRuntime.getSnapshot();
-    const iceConfiguration = await iceConfigRuntime.prepare();
+    const [iceConfiguration, PeerClient] = await Promise.all([iceConfigRuntime.prepare(), loadPeerLibrary()]);
     const hex = bytes => Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
@@ -3323,8 +3372,7 @@ const createPreparedPeerInstance = async (roomToJoin, { recreate = false } = {})
     const peerPort =
         window.location.port || (isSecurePeerConnection ? 443 : 80);
 
-    // eslint-disable-next-line no-undef
-    const peer = new Peer(identity, {
+    const peer = new PeerClient(identity, {
         host: window.location.hostname,
         path: '/peerjs',
         port: peerPort,
@@ -3340,8 +3388,10 @@ const createPreparedPeerInstance = async (roomToJoin, { recreate = false } = {})
             return;
         }
         const metadata = peerLifecycleMetadata.get(peer);
-        if (metadata?.recreate) {
-            voiceSessionRuntime.peerRecreated(peerId);
+        const recreated = metadata?.recreate;
+        if (recreated) {
+            if (!voiceSessionRuntime.peerRecreated(peerId)) return;
+            metadata.recreate = false;
             rebindLiveLocalTrackEndedHandlers();
         } else if (
             voiceSessionRuntime.getSnapshot().state === 'reconnecting-peer'
@@ -3369,7 +3419,7 @@ const createPreparedPeerInstance = async (roomToJoin, { recreate = false } = {})
             event: 'peer-open',
         });
         void restoreServerVoiceOwner(
-            metadata?.recreate ? 'peer-recreated' : 'peer-open'
+            recreated ? 'peer-recreated' : 'peer-open'
         );
     });
 
@@ -3446,7 +3496,6 @@ const leaveVoiceSession = (reason = 'user-leave') => {
     voiceSessionRuntime.leave({ reason });
     voiceMediaDebug.record({ event: 'teardown', reason });
     peerRetryController.reset(reason);
-    mediaOperationController.setDesired('camera', false);
     mediaOperationController.setDesired('screen', false);
     ['microphone', 'camera', 'screen'].forEach((type) =>
         mediaOperationController.invalidate(type)
@@ -3491,19 +3540,9 @@ const joinVoiceChannel = (roomId) => {
     const currentSession = voiceSessionRuntime.getSnapshot();
     if (
         currentSession.state === 'failed' &&
-        currentSession.roomId === roomId &&
-        voiceSessionRuntime.retry()
+        currentSession.roomId === roomId
     ) {
-        rebindLiveLocalTrackEndedHandlers();
-        if (!socket?.connected) {
-            ensureSocket().connect?.();
-        }
-        if (!currentPeer || currentPeer.destroyed) {
-            void schedulePeerRecovery('recreate', 'manual-retry');
-        } else if (socket?.connected) {
-            void restoreServerVoiceOwner('manual-retry');
-        }
-        return true;
+        return retryVoiceSession();
     }
     const sessionEpoch = voiceSessionRuntime.join(roomId);
     if (!sessionEpoch || (currentPeer && !currentPeer.destroyed)) {
@@ -3520,8 +3559,10 @@ const joinVoiceChannel = (roomId) => {
         // Joining requests the chosen microphone; outside toggles never capture.
         void initiateAudio(currentPeer);
     }
-    void createPeerInstance(roomId).catch(() => {
-        if (voiceSessionRuntime.isCurrent(sessionEpoch)) voiceSessionRuntime.fail('ice-configuration-unavailable');
+    if (mediaOperationController.getSnapshot('camera').desired) void startCamera(currentPeer);
+    void createPeerInstance(roomId).catch((error) => {
+        if (voiceSessionRuntime.isCurrent(sessionEpoch))
+            voiceSessionRuntime.fail(error?.message === 'peer-library-unavailable' ? error.message : 'ice-configuration-unavailable');
     });
     return true;
 };
@@ -3713,22 +3754,7 @@ const handleNetworkOnline = () => {
         // connect event will request the history needed to unlock chat.
         chatPanelRuntime?.rejoinCurrentRoom();
     }
-    const session = voiceSessionRuntime.getSnapshot();
-    if (session.desiredVoiceState !== 'joined') {
-        return;
-    }
-    if (currentPeer?.disconnected && !currentPeer.destroyed) {
-        void schedulePeerRecovery('reconnect', 'network-online');
-        return;
-    }
-    if (!currentPeer || currentPeer.destroyed) {
-        void schedulePeerRecovery('recreate', 'network-online');
-        return;
-    }
-    if (socket?.connected) {
-        voiceSessionRuntime.socketConnected('network-online');
-        void restoreServerVoiceOwner('network-online');
-    }
+    resumeVoiceSignaling('network-online');
 };
 
 window.addEventListener('offline', handleNetworkOffline);

@@ -46,6 +46,24 @@ const evaluate = async (sessionId, expression) => {
 };
 const probe = `(() => {
     window.__stageProbe = { offers: 0, replaceTracks: 0, captures: 0, shares: [], captureCalls: [] };
+    let socketFactory;
+    Object.defineProperty(window, 'io', { configurable: true, get: () => socketFactory, set(factory) {
+        socketFactory = new Proxy(factory, { apply(target, receiver, args) {
+            const socket = Reflect.apply(target, receiver, args);
+            __stageProbe.socket = socket;
+            const emit = socket.emit;
+            socket.emit = function(event, ...payload) {
+                if (event === 'voice:join' && __stageProbe.rejectNextVoiceJoin) {
+                    const reason = __stageProbe.rejectNextVoiceJoin;
+                    __stageProbe.rejectNextVoiceJoin = null;
+                    queueMicrotask(() => payload[1]({ ok: false, reason }));
+                    return this;
+                }
+                return emit.call(this, event, ...payload);
+            };
+            return socket;
+        } });
+    } });
     Object.defineProperty(navigator, 'clipboard', { configurable:true, value:{writeText:async(text)=>{window.__copiedDiagnostics=JSON.parse(text);}} });
     const offer = RTCPeerConnection.prototype.createOffer;
     RTCPeerConnection.prototype.createOffer = function(...args) { window.__stageProbe.offers++; return offer.apply(this, args); };
@@ -124,7 +142,9 @@ const share = async (session) => {
     await click(session, '#shareScreen');
     await evaluate(session, `(() => { const select = document.querySelector('[data-screen-share-codec]'); select.value = 'vp8'; select.dispatchEvent(new Event('change', {bubbles:true})); })()`);
     await click(session, '[data-screen-share-start]');
-    await wait(() => evaluate(session, `document.querySelector('#main').dataset.stageMode === 'sharing' && document.querySelector('#local-video video')?.srcObject?.getVideoTracks().length > 0`), 'synthetic screen share');
+    await wait(() => evaluate(session, `document.querySelector('#main').dataset.stageMode === 'sharing' &&
+        document.querySelector('#local-video.is-local-preview-hidden video')?.srcObject === null &&
+        __stageProbe.shares.at(-1)?.getVideoTracks()[0]?.readyState === 'live'`), 'synthetic screen share starts with local preview hidden');
 };
 const geometry = (session) => evaluate(session, `(() => {
     const rect = (selector) => { const node = document.querySelector(selector); const r = node.getBoundingClientRect(); const css = getComputedStyle(node); return {x:r.x,y:r.y,w:r.width,h:r.height,display:css.display,cols:css.gridTemplateColumns}; };
@@ -229,6 +249,19 @@ try {
     await wait(() => evaluate(noiseSession, `document.querySelector('#toggleAudio').getAttribute('aria-busy') === 'false' && document.querySelector('[data-audio-noise-mode]').dataset.activeNoiseMode === 'rnnoise'`), 'first join actually uses the default RNNoise worklet', 20000);
     assert.equal(await evaluate(noiseSession, `document.querySelector('[data-audio-noise-mode]').value`), 'rnnoise');
     await screenshot(noiseSession, 'default-rnnoise-active');
+    const localPeerId = () => evaluate(noiseSession, `document.querySelector('#local-video')?.dataset.peerId`);
+    const previousPeerId = await localPeerId();
+    assert.ok(previousPeerId);
+    const reconnectVoice = reason => evaluate(noiseSession, `void (() => {
+        __stageProbe.rejectNextVoiceJoin = ${JSON.stringify(reason)};
+        __stageProbe.socket.io.engine.close();
+    })()`);
+    await reconnectVoice('voice-join-failed');
+    await wait(() => evaluate(noiseSession, `document.querySelector('#stageConnectionStatus').textContent.startsWith('语音连接失败')`), 'voice join failure is visible');
+    await reconnectVoice('voice-peer-unverified');
+    await wait(async () => await localPeerId() !== previousPeerId && await evaluate(noiseSession, `
+        document.querySelector('#destroyPeer').dataset.sessionAction === 'hangup' &&
+        document.querySelector('#stageConnectionStatus').hidden`), 'voice returns after Socket.IO reconnect and replacement of an invalid PeerJS identity');
     await click(noiseSession, '#destroyPeer');
     await wait(() => evaluate(noiseSession, `document.querySelector('#destroyPeer').dataset.sessionAction === 'join'`), 'default RNNoise test leaves its isolated voice session');
     await send('Page.close', {}, noiseSession);
@@ -487,8 +520,12 @@ try {
     await wait(() => evaluate(b, `Number(document.querySelector('#toggleAudio').dataset.micLevel)>0`), 'unmuting resumes measured mic fill');
     await send('Emulation.setDeviceMetricsOverride', { width:1280,height:800,deviceScaleFactor:1,mobile:false }, b);
     await viewportReady(b,1280,800);
+    const dockBackgrounds = `[...document.querySelectorAll('.media-dock-control-group > button')].map(button =>
+        getComputedStyle(button).backgroundColor)`;
+    assert.equal(new Set(await evaluate(b, dockBackgrounds)).size, 1, 'local controls share one background with an enabled microphone');
     await screenshot(b, 'dock-topbar-desktop-1280');
     await setTouchViewport(b, 375, 812);
+    assert.equal(new Set(await evaluate(b, dockBackgrounds)).size, 1, 'touch controls share one background with an enabled microphone');
     const phonePositions = await evaluate(b, timerPositions);
     assert.ok(phonePositions.every(([timer, signal]) => timer === phonePositions[0][0] && signal === phonePositions[0][1]),
         'phone duration and signal keep their positions as the duration grows');
@@ -537,12 +574,13 @@ try {
     }
     await send('Emulation.setDeviceMetricsOverride', { width:1920,height:1080,deviceScaleFactor:1,mobile:false }, a);
     await screenshot(a, 'sharing-local-controls');
-    await click(a, '#video-grid .local-screen-preview-toggle');
     await wait(() => evaluate(a, `document.querySelector('.is-stage-focus')?.dataset.playbackState === 'preview-hidden'`), 'hidden preview has a single status');
     assert.equal(await evaluate(a, `!document.querySelector('.is-stage-focus .local-screen-preview-placeholder').hidden &&
         document.querySelector('.is-stage-focus .share-watch-message').hidden`), true);
     await screenshot(a, 'sharing-local-preview-hidden');
     await click(a, '#video-grid .local-screen-preview-toggle');
+    await wait(() => evaluate(a, `document.querySelector('#local-video video')?.srcObject?.getVideoTracks()[0] ===
+        __stageProbe.shares[0].getVideoTracks()[0]`), 'showing the preview attaches the existing capture');
     const layouts = [];
     const counters = await evaluate(b, `({offers:__stageProbe.offers,replaceTracks:__stageProbe.replaceTracks,captures:__stageProbe.captures})`);
     await send('Page.bringToFront', {}, b);

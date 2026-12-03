@@ -200,10 +200,8 @@
             label,
             pending,
             cancelPending = false,
-            unavailable,
         }) => {
-            const isOff = unavailable || !enabled;
-            button.classList.toggle('is-off', isOff);
+            button.classList.toggle('is-off', !enabled);
             button.disabled = Boolean(disabled || (pending && !cancelPending));
             button.setAttribute('aria-busy', String(Boolean(pending)));
             button.setAttribute('aria-pressed', String(Boolean(enabled)));
@@ -276,7 +274,7 @@
             const muted = Boolean(snapshot.outputMuted);
             const label = refs.outputButton.querySelector('span');
 
-            refs.outputButton.classList.toggle('is-off', muted);
+            refs.outputButton.classList.toggle('is-off', muted || volume === 0);
             refs.outputButton.setAttribute('aria-pressed', String(muted));
             setButtonLabel(
                 refs.outputButton,
@@ -285,14 +283,14 @@
             if (
                 !morphIconUI?.syncButtonIcon?.(
                     refs.outputButton,
-                    muted || volume === 0 ? 'volume-x' : 'volume-2'
+                    muted || volume === 0 ? 'volume-off' : 'volume-2'
                 )
             ) {
                 const icon = refs.outputButton.querySelector('i');
                 if (icon) {
                     icon.className =
                         muted || volume === 0
-                            ? 'fas fa-volume-mute'
+                            ? 'fas fa-volume-up media-dock-icon-slash'
                             : volume < 0.5
                               ? 'fas fa-volume-down'
                               : 'fas fa-volume-up';
@@ -447,11 +445,13 @@
                 }
                 signal.setAttribute('aria-label', micRate ? `${detail} · 麦克风发送 ${micRate}` : detail);
             }
+            const micOn = Boolean(lastSnapshot.microphoneEnabled);
+            const cameraOn = Boolean(lastSnapshot.cameraIntentOnly ? lastSnapshot.cameraIntent : lastSnapshot.cameraEnabled);
             renderToggleButton({
                 button: refs.micButton,
                 disabled: !(lastSnapshot.microphoneControlsAvailable ?? mediaAvailable),
-                enabled: Boolean(lastSnapshot.microphoneEnabled),
-                iconClass: 'fas fa-microphone',
+                enabled: micOn,
+                iconClass: micOn ? 'fas fa-microphone' : 'fas fa-microphone-slash',
                 iconName: lastSnapshot.microphoneEnabled ? 'mic' : 'mic-off',
                 label: lastSnapshot.microphoneIntentOnly
                     ? lastSnapshot.microphoneEnabled ? '加入语音后开启麦克风，点击关闭' : '加入语音后保持关闭，点击开启'
@@ -464,18 +464,16 @@
                       : '打开麦克风',
                 pending: microphonePending,
                 cancelPending: Boolean(lastSnapshot.microphonePending),
-                unavailable:
-                    !lastSnapshot.microphoneIntentOnly && (
-                        lastSnapshot.microphonePermissionState === 'denied' ||
-                        Boolean(lastSnapshot.microphoneError)),
             });
             renderToggleButton({
                 button: refs.cameraButton,
-                disabled: !mediaAvailable,
-                enabled: Boolean(lastSnapshot.cameraEnabled),
-                iconClass: 'fas fa-video',
-                iconName: lastSnapshot.cameraEnabled ? 'video' : 'video-off',
-                label: lastSnapshot.cameraPending
+                disabled: !(mediaAvailable || lastSnapshot.cameraIntentOnly),
+                enabled: cameraOn,
+                iconClass: cameraOn ? 'fas fa-video' : 'fas fa-video-slash',
+                iconName: cameraOn ? 'video' : 'video-off',
+                label: lastSnapshot.cameraIntentOnly && !lastSnapshot.desiredVoiceJoined
+                    ? cameraOn ? '加入语音后开启摄像头，点击关闭' : '加入语音后保持摄像头关闭，点击开启'
+                    : lastSnapshot.cameraPending
                     ? lastSnapshot.cameraEnabled ? '关闭摄像头' : '取消开启摄像头'
                     : lastSnapshot.cameraError
                     ? '摄像头不可用'
@@ -484,19 +482,15 @@
                       : '打开摄像头',
                 pending: cameraPending,
                 cancelPending: Boolean(lastSnapshot.cameraPending),
-                unavailable:
-                    lastSnapshot.cameraPermissionState === 'denied' ||
-                    Boolean(lastSnapshot.cameraError),
             });
             renderToggleButton({
                 button: refs.screenButton,
                 disabled: !mediaAvailable,
                 enabled: sharing,
-                iconClass: sharing ? 'fas fa-desktop' : 'far fa-newspaper',
+                iconClass: sharing ? 'fas fa-desktop' : 'fas fa-desktop media-dock-icon-slash',
                 iconName: sharing ? 'screen-share' : 'screen-share-off',
                 label: sharing ? '停止屏幕共享' : '开始屏幕共享',
                 pending: screenPending && !sharing,
-                unavailable: Boolean(lastSnapshot.screenShareError),
             });
             setText(
                 refs.screenButton.querySelector('span'),
@@ -558,6 +552,8 @@
             const modeRow = screenField('[data-share-mode-row]');
             if (modeRow) modeRow.hidden = native;
             screenPanel()?.querySelectorAll('[data-screen-share-audio], [data-screen-share-bitrate], [data-native-audio-mode], [data-native-audio-target]').forEach(el => { el.disabled = screenPending; });
+            const routeMode = screenField('[data-screen-share-route-mode]');
+            if (routeMode) routeMode.disabled = sharing || screenPending;
             setText(screenField('[data-share-dialog-title]'), sharing ? (editorMode === 'quality' ? '调整共享画质' : '切换共享内容') : '选择共享内容');
             const old = lastSnapshot.screenShareOptions;
             const audioMode = screenField('[data-native-audio-mode]')?.value || 'none';
@@ -670,7 +666,8 @@
                           nativeAudioMode: screenField('[data-native-audio-mode]')?.value || 'none',
                           nativeAudioTargetKey: screenField('[data-native-audio-target]')?.value || '',
                           shareAudio: screenField('[data-screen-share-provider]')?.value === 'native' ? (screenField('[data-native-audio-mode]')?.value || 'none') !== 'none' : screenField('[data-screen-share-audio]')?.checked === true,
-                          maxBitrate: Number(screenField('[data-screen-share-bitrate]')?.value) || 15000000,
+                          maxBitrate: Number(screenField('[data-screen-share-bitrate]')?.value) || null,
+                          routeMode: screenField('[data-screen-share-route-mode]')?.value || 'p2p',
                       };
                 const started = await (snapshot.screenShareEnabled ? adapter.updateScreenShare?.(options, editorMode) : adapter.startScreenShare(options));
                 if (!isCurrent() || dialogRevision !== popoverRevision || openPopoverType !== 'screen') return started;
@@ -812,17 +809,13 @@
             if (type === 'screen') {
                 editorMode = mode;
                 const options = getCurrentAdapterSnapshot().screenShareOptions;
-                if (!getCurrentAdapterSnapshot().screenShareEnabled) {
-                    const audio = screenField('[data-native-audio-mode]');
-                    if (audio) audio.value = 'system';
-                }
                 if (getCurrentAdapterSnapshot().screenShareEnabled && options) {
                     resolutionPreset = normalizeResolutionPreset(options.resolutionPreset);
                     frameRate = normalizeFrameRate(options.frameRate);
                     shareMode = options.mode;
                     codecMode = options.codecMode;
                     startBitrate = options.startBitrate;
-                    const values = [['[data-screen-share-provider]', options.provider], ['[data-screen-share-bitrate]', options.maxBitrate], ['[data-native-audio-mode]', options.nativeAudioMode || (options.shareAudio ? 'source' : 'none')]];
+                    const values = [['[data-screen-share-provider]', options.provider], ['[data-screen-share-bitrate]', options.maxBitrate ?? 0], ['[data-screen-share-route-mode]', options.routeMode ?? 'p2p'], ['[data-native-audio-mode]', options.nativeAudioMode || (options.shareAudio ? 'source' : 'none')]];
                     values.forEach(([selector, value]) => { const el = screenField(selector); if (el) el.value = String(value); });
                     const audio = screenField('[data-screen-share-audio]');
                     if (audio) audio.checked = options.shareAudio === true;

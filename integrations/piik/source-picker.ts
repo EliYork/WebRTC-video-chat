@@ -186,18 +186,31 @@ export function createNativeSourcePicker(
         }
         if (refresh) refresh.disabled = false;
     };
-    const open = async () => {
-        close();
+    const open = async ({ reuseConnection = false } = {}) => {
+        if (!reuseConnection || !client || !lifetime || !visible) {
+            close();
+            lifetime = new AbortController();
+        } else {
+            // An active share owns the other native control slot. Keep this
+            // picker session while asking it for a fresh source list.
+            generation++;
+            queue = [];
+            audioPicker?.close();
+            gallery?.replaceChildren();
+            if (select) {
+                select.value = '';
+                notify();
+            }
+        }
         visible = true;
-        const controller = new AbortController();
-        lifetime = controller;
+        const controller = lifetime;
         const token = generation;
         if (refresh) refresh.disabled = true;
         if (status) status.textContent = '正在读取画面来源…';
         try {
             await authorize();
             if (!visible || token !== generation) return;
-            const next = await connectDesktop(controller.signal);
+            const next = client ?? await connectDesktop(controller.signal);
             if (!next) return;
             if (!visible || token !== generation) {
                 next.close();

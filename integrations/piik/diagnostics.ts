@@ -6,7 +6,8 @@ export function diagnosticConnection(
     snapshot: PeerSnapshot,
     sending: boolean,
     native: boolean,
-    ageMs: number
+    ageMs: number,
+    sfu = false
 ) {
     const m = snapshot.metrics;
     const finite = (n: unknown): number | null => typeof n === 'number' && Number.isFinite(n) ? n : null;
@@ -27,8 +28,8 @@ export function diagnosticConnection(
     const candidateType = (value: string | null) =>
         value && ['host', 'srflx', 'prflx', 'relay'].includes(value) ? value : null;
     return {
-        路径: 'Piik P2P',
-        实际传输路径: m.localCandidateType === 'relay' || m.remoteCandidateType === 'relay' ? 'TURN' :
+        路径: sfu ? 'Piik SFU' : 'Piik P2P',
+        实际传输路径: sfu ? 'SFU' : m.localCandidateType === 'relay' || m.remoteCandidateType === 'relay' ? 'TURN' :
             m.localCandidateType && m.remoteCandidateType ? 'P2P' : 'unknown',
         连接状态: snapshot.connectionState,
         ICE状态: snapshot.iceConnectionState,

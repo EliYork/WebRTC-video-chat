@@ -60,6 +60,8 @@ try {
         b = socket('bob', 'lobby'),
         c = socket('charlie', 'game'),
         outsider = socket('outsider');
+    await assert.rejects(gateway.request(a, { action: 'publish', routeMode: 'server', quality: protocol.DEFAULT_QUALITY_SETTINGS }), /invalid-route-mode/);
+    await assert.rejects(gateway.request(a, { action: 'publish', routeMode: 'auto', quality: protocol.DEFAULT_QUALITY_SETTINGS }), /服务器转发暂不可用/);
     const published = await gateway.request(a, {
         action: 'publish',
         quality: protocol.DEFAULT_QUALITY_SETTINGS,

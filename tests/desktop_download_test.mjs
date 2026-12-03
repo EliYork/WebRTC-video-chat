@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDesktopDownload } from '../src/utils/DesktopDownload.js';
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createDesktopDownload, watchDesktopReleases } from '../src/utils/DesktopDownload.js';
 
 function request(feed, installed = true) {
     const result = {};
@@ -35,4 +39,25 @@ test('unpublished or malformed feed cannot redirect to foreign or arbitrary file
         assert.equal(request(feed).status,503);
     }
     assert.equal(request('version: 0.1.4\npath: EliYork-Voice-Setup-0.1.4-x64.exe\n',false).status,503);
+});
+
+test('a published version is announced to connected clients after the updater feed is replaced', async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), 'voice-release-watch-'));
+    const publish = version => {
+        const installer = `晓语音-Setup-${version}-x64.exe`;
+        writeFileSync(join(directory, installer), 'test fixture');
+        writeFileSync(join(directory, 'pending.yml'), `version: ${version}\npath: ${installer}\n`);
+        renameSync(join(directory, 'pending.yml'), join(directory, 'latest.yml'));
+    };
+    publish('0.1.13');
+    const versions = [];
+    let receive;
+    const announced = new Promise(resolve => { receive = resolve; });
+    const watch = watchDesktopReleases(directory, version => { versions.push(version); receive(version); }, 15);
+    t.after(() => { watch.close(); rmSync(directory, { recursive: true }); });
+    assert.equal(watch.version(), '0.1.13');
+    publish('0.1.14');
+    assert.equal(await Promise.race([announced, delay(1500, 'timeout')]), '0.1.14');
+    assert.equal(watch.version(), '0.1.14');
+    assert.deepEqual(versions, ['0.1.14']);
 });

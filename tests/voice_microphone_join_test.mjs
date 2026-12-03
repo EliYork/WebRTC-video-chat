@@ -27,17 +27,19 @@ const fixture=()=>{
         audioProcessingRuntime:{cancelPending(){calls.push('cancel-pipeline');}},
         voiceStatusView:{clearMediaError(){}},
         initiateAudio:async()=>{calls.push('capture');},
+        startCamera:async()=>{calls.push('camera');},
     });
     vm.runInContext(`
         let currentPeer,selectedVoiceRoomId,pendingVoiceRoomId,localPeerId,joinedVoiceRoomId;
         let iceConnectionPending=false,localVoiceMediaGeneration=0,localVoiceSessionGeneration=0,myVideoStream;
-        let micPermissionDenied=false;
+        let micPermissionDenied=false, cameraStream;
         const socket={connected:true,emit(){}};
         const voiceMediaTargets=new Set(),screenSharers=new Set();
         const resetLocalVoiceState=()=>{localMediaTrackStopper.stopStream(myVideoStream);myVideoStream=undefined;};
         ${section('const mediaOperationController =','const localTrackEndedController =')}
         ${section('const toggleAudio =','const restartLocalMicrophone =')}
         ${section('const handleMicClick =','async function handleUnexpectedLocalTrackEnded')}
+        ${section('const toggleCamera =','const unbindScreenTrackEnded =')}
         ${section('const leaveVoiceSession =','function removeRemoteTile')}
     `,context);
     return {calls,session,connectionQuality,run:code=>vm.runInContext(code,context)};
@@ -46,6 +48,19 @@ const fixture=()=>{
 test('fresh page defaults to join with microphone, but does not capture while outside',()=>{
     const f=fixture();assert.equal(f.run("mediaOperationController.getSnapshot('microphone').desired"),true);
     assert.deepEqual(f.calls,[]);f.run("joinVoiceChannel('lobby')");assert.deepEqual(f.calls,['capture']);
+});
+
+test('camera choice survives leaving and starts capture only on explicit join', async () => {
+    const f = fixture();
+    await f.run('toggleCamera()');
+    assert.deepEqual(f.calls, []);
+    f.run("joinVoiceChannel('lobby');leaveVoiceSession()");
+    assert.equal(f.run("mediaOperationController.getSnapshot('camera').desired"), true);
+    f.run("joinVoiceChannel('game');leaveVoiceSession()");
+    assert.equal(f.calls.filter(call => call === 'camera').length, 2);
+    await f.run('toggleCamera()');
+    f.run("joinVoiceChannel('lobby')");
+    assert.equal(f.calls.filter(call => call === 'camera').length, 2);
 });
 
 test('joining and leaving discard the previous call quality without changing microphone preference',()=>{

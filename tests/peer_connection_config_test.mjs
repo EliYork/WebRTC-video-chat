@@ -16,7 +16,7 @@ test('Peer binds its voice identity and current RTC configuration only after the
         voiceSessionRuntime: { getSnapshot: () => ({ epoch, desiredVoiceState: 'joined', roomId: 'lobby' }), isCurrent: value => value === epoch },
         iceConfigRuntime: { prepare: () => new Promise(resolve => { release = () => resolve(config); }) },
         peerLifecycleMetadata: new WeakMap(),
-        Peer: class { constructor(id, options) { this.id = id; this.options = options; peers.push(this); } on() {} },
+        loadPeerLibrary: async () => class { constructor(id, options) { this.id = id; this.options = options; peers.push(this); } on() {} },
     });
     vm.runInContext(`let currentPeer; ${creation}; globalThis.makePeer = createPeerInstance;`, context);
     const cancelled = context.makePeer('lobby'); assert.equal(peers.length, 0);

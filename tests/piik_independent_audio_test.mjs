@@ -48,6 +48,7 @@ const bundle = await build({entryPoints:['integrations/piik/native.ts'],bundle:t
             export const NativeClient = globalThis.FakeClient;
             export const discoverNativeConnect = async()=>null;
             export const NativeMediaBridge = globalThis.FakeBridge;
+            export const videoCaptureLimits = media => ({maxVideoBitrate: Math.min(media.maxVideoBitrate ?? 50_000_000, 50_000_000)});
             export const defaultNativeCapturePath = ()=>({adapterIndex:0,encoderIndex:0});
             export const nativeCaptureTargetKey = source=>source.sourceId;
         `}));

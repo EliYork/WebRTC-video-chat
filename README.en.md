@@ -117,34 +117,7 @@ With `USE_HTTPS=true`, the server reads fixed paths `cert/selfsigned.key` and `c
 
 ## Production Deployment
 
-Install production dependencies and start one explicitly named PM2 process:
-
-```bash
-npm install --omit=dev
-pm2 start src/server.js --name replace-with-your-process-name
-pm2 save
-```
-
-Replace `replace-with-your-process-name` with a real, unique process name, then use that same name for restarts, logs, and monitoring. The production `.env` should explicitly define at least `PORT`, `USE_HTTPS`, and `ENV=production`.
-
-Nginx must use HTTP/1.1 and preserve WebSocket Upgrade headers. The same proxy must cover normal pages, Socket.IO at `/socket.io/`, and PeerJS at `/peerjs/`:
-
-```nginx
-location / {
-    proxy_pass http://127.0.0.1:3000;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-}
-```
-
-- Restart PM2 after changes to `src/server.js`, `src/utils/`, realtime protocols, server-rendered entry EJS, or dependencies.
-- Pure frontend JS/CSS served statically by Express normally does not require a Node restart, but browsers should be force-refreshed to discard old cached assets.
-- HTTPS is required for camera, microphone, and screen capture outside localhost secure-context exceptions.
-- After deployment, verify Upgrade behavior for both `/socket.io/` and `/peerjs/`. An `Invalid frame header` usually needs a separate audit of the Nginx/hosting-panel WebSocket proxy chain.
+Use `npm run release -- deploy` from a clean `master` for Xiaoyuyin production releases. See the [deployment guide](docs/DEPLOYMENT.md) for planning, release tags, production checks, and rollback.
 
 ## Testing
 

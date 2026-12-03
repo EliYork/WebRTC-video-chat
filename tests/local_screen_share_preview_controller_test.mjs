@@ -171,7 +171,7 @@ const createStream = (id) => ({
     screenVideoTrack: { enabled: true, readyState: 'live' },
 });
 
-test('local preview hides rendering without changing the shared stream and restores the same stream', async () => {
+test('local preview starts hidden and toggles rendering without changing the shared stream', async () => {
     const fixture = createFixture();
     const { actions, body, calls, controller, tile, video } = fixture;
     const session = { id: 'session-1' };
@@ -190,8 +190,15 @@ test('local preview hides rendering without changing the shared stream and resto
     const button = actions.querySelector('.local-screen-preview-toggle');
     const placeholder = body.querySelector('.local-screen-preview-placeholder');
     assert.ok(button);
-    assert.equal(button.textContent, '隐藏预览');
+    assert.equal(button.textContent, '显示预览');
     assert.equal(button.listenerCount('click'), 1);
+    assert.equal(video.srcObject, null);
+    assert.equal(video.hidden, true);
+    assert.equal(placeholder.hidden, false);
+    assert.equal(calls.attach.length, 0);
+
+    await button.dispatchEvent(click(button));
+    assert.equal(button.textContent, '隐藏预览');
     assert.equal(video.srcObject, stream);
 
     await button.dispatchEvent(click(button));
@@ -230,7 +237,6 @@ test('hidden replacement keeps the preview hidden and stale generations cannot r
         tile,
     });
     const button = actions.querySelector('.local-screen-preview-toggle');
-    await button.dispatchEvent(click(button));
 
     controller.bindSource({
         generation: 2,
@@ -256,6 +262,10 @@ test('hidden replacement keeps the preview hidden and stale generations cannot r
 
     await button.dispatchEvent(click(button));
     assert.equal(video.srcObject, latestStream);
+    const visibleReplacement = createStream('stream-3');
+    controller.bindSource({ generation: 3, mediaElement: video, session, stream: visibleReplacement, target: body, tile });
+    assert.equal(controller.getSnapshot().hidden, false);
+    assert.equal(video.srcObject, visibleReplacement);
     assert.equal(button.listenerCount('click'), 1);
 });
 
@@ -275,8 +285,9 @@ test('fullscreen exits through the supplied owner and session cleanup is generat
         target: body,
         tile,
     });
-    setFullscreen(true);
     const button = actions.querySelector('.local-screen-preview-toggle');
+    await button.dispatchEvent(click(button));
+    setFullscreen(true);
     await button.dispatchEvent(click(button));
     assert.equal(calls.exitFullscreen, 1);
     assert.deepEqual(originalLayout, {
@@ -294,7 +305,7 @@ test('fullscreen exits through the supplied owner and session cleanup is generat
         target: body,
         tile,
     });
-    assert.equal(controller.getSnapshot().hidden, false);
+    assert.equal(controller.getSnapshot().hidden, true);
     assert.equal(controller.stopSession(firstSession), false);
     assert.equal(controller.getSnapshot().active, true);
     const lateOldSource = controller.bindSource({

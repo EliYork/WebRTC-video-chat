@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld(
     Object.freeze({
         waitForNativeShare: () => ipcRenderer.invoke('voice:native-share-ready'),
         refreshPage: () => ipcRenderer.invoke('voice:refresh'),
+        noticeAvailableUpdate: (version) => ipcRenderer.invoke('voice:release-notice', version),
         writeClipboardText: (text) =>
             ipcRenderer.invoke('voice:clipboard-write', text),
     })

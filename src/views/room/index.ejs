@@ -11,15 +11,19 @@
     <link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png?v=brand-20261022">
     <style>
         body { background: #fbf7f9; }
+        html:not([data-room-style='loaded']) :is(#main, .workspace-topbar) { visibility: hidden; }
         .room-boot-status { display: none; }
-        html[data-room-boot]:not([data-room-boot='ready']):not([data-room-boot='pending']) .room-boot-status { display: flex; }
-        .room-boot-status { box-sizing: border-box; position: fixed; top: calc(var(--workspace-bar-height, 56px) + env(safe-area-inset-top) + 8px); left: 50%; transform: translateX(-50%); z-index: 30000; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); margin: 0; padding: 10px 14px; border: 1px solid #eadfe5; border-radius: 12px; background: #fff; color: #887681; box-shadow: 0 4px 16px #44364110; font: 13px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+        html[data-room-boot]:not([data-room-boot='ready']) .room-boot-status { display: grid; }
+        .room-boot-status { box-sizing: border-box; position: fixed; top: calc(var(--workspace-bar-height, 56px) + env(safe-area-inset-top) + 8px); left: 50%; transform: translateX(-50%); z-index: 30000; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; width: min(320px, calc(100vw - 24px)); margin: 0; padding: 10px 14px; border: 1px solid #eadfe5; border-radius: 12px; background: #fff; color: #725d69; box-shadow: 0 4px 16px #44364110; font: 13px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
         .room-boot-status span { min-width: 0; overflow-wrap: anywhere; }
+        .room-boot-status progress { width: 100%; height: 6px; grid-column: 1 / -1; appearance: none; border: 0; border-radius: 8px; overflow: hidden; background: #f8e9f0; color: #a25370; }
+        .room-boot-status progress::-webkit-progress-bar { background: #f8e9f0; }
+        .room-boot-status progress::-webkit-progress-value { background: #a25370; }
+        .room-boot-status progress::-moz-progress-bar { background: #a25370; }
         .room-boot-status button { display: none; flex: 0 0 auto; min-height: 40px; padding: 6px 10px; border: 1px solid #eadfe5; border-radius: 8px; background: #fbf7f9; color: #6b4d5c; font: inherit; white-space: nowrap; }
         html[data-room-boot='fallback'] .room-boot-status button, html[data-room-boot='stalled'] .room-boot-status button { display: block; }
-        html[data-room-boot]:not([data-room-boot='ready']):not([data-room-boot='pending']) #main.stage-layout { padding-top: calc(var(--workspace-bar-height, 56px) + env(safe-area-inset-top) + 52px); }
     </style>
-    <noscript><style>.room-boot-status { display: none !important; }</style></noscript>
+    <noscript><style>.room-boot-status { display: none !important; } #main, .workspace-topbar { visibility: visible !important; }</style></noscript>
     <script nonce="<%= cspNonce %>"><%- include('../js/shared/room-boot.js') %></script>
     <script nonce="<%= cspNonce %>">
         const roomBootstrap = <%- roomBootstrap %>
@@ -29,15 +33,19 @@
         window.voiceScreenSfuConfig = roomBootstrap.screenSfu || {}
         window.voiceScreenMediaProvider = roomBootstrap.screenMediaProvider || 'legacy'
     </script>
-    <link rel="stylesheet" data-room-startup-style href="/style.css?v=<%= roomAssetVersions.stylesheet %>">
-    <link rel="stylesheet" href="/vendor/fontawesome/css/fontawesome.min.css">
-    <link rel="stylesheet" href="/vendor/fontawesome/css/solid.min.css">
-    <link rel="stylesheet" href="/vendor/fontawesome/css/regular.min.css">
-    <script defer src="/socket.io/socket.io.js"></script>
-    <script src="/vendor/peerjs/peerjs.min.js" defer></script>
+    <link rel="preload" as="style" href="/style.css?v=<%= roomAssetVersions.stylesheet %>">
+    <link rel="stylesheet" media="print" data-room-nonblocking-style data-room-startup-style data-room-startup="style" href="/style.css?v=<%= roomAssetVersions.stylesheet %>">
+    <link rel="preload" as="script" href="/js/room/boot-runtime.js?v=<%= roomAssetVersions.runtime %>">
+    <link rel="modulepreload" href="/script.js?v=<%= roomAssetVersions.mainScript %>">
+    <link rel="stylesheet" media="print" data-room-nonblocking-style href="/vendor/fontawesome/css/fontawesome.min.css">
+    <link rel="stylesheet" media="print" data-room-nonblocking-style href="/vendor/fontawesome/css/solid.min.css">
+    <link rel="stylesheet" media="print" data-room-nonblocking-style href="/vendor/fontawesome/css/regular.min.css">
+    <script defer src="/socket.io/socket.io.js" data-room-startup="signaling"></script>
 </head>
 <body>
-    <div class="room-boot-status" role="status" aria-live="polite" aria-atomic="true"><span data-room-load-message></span><button type="button" data-room-reload>重新加载</button></div>
+    <!-- Progress tracks completed startup resources. Reload is secondary and appears after failure or a long wait. -->
+    <div class="room-boot-status"><span data-room-load-message role="status">正在加载界面…</span><button type="button" data-room-reload>重新加载</button><progress data-room-load-progress aria-label="页面加载进度" max="6" value="0"></progress></div>
+    <script nonce="<%= cspNonce %>">window.VoiceRoomBoot.paint()</script>
     <header class="workspace-topbar" aria-label="晓语音" aria-busy="true" inert>
         <div class="workspace-brand">
             <img class="workspace-mark" src="/assets/brand/voice.svg?v=brand-20261022" width="30" height="30" alt="" aria-hidden="true">
@@ -201,7 +209,7 @@
                         <p class="voice-event-sound-hint">加入 do–re，离开 re–do。跟随总静音和当前输出设备。</p>
                         <p id="voiceEventSoundStatus" class="voice-event-sound-hint" role="status"></p>
                     </section>
-                    <%- include('share-dialog', { piikPrototype }) %>
+                    <%- include('share-dialog', { piikPrototype, piikCapabilities: typeof piikCapabilities === 'undefined' ? null : piikCapabilities }) %>
                 </div>
             </section>
         </footer>
@@ -238,8 +246,8 @@
         </aside>
 
     </div> 
-    <% if (piikPrototype) { %><script defer src="/vendor/piik-client.js?v=<%= roomAssetVersions.piikClient %>"></script><% } else { %><script defer src="/vendor/screen-sfu-client.js"></script><% } %>
-    <script defer src="/js/room/boot-runtime.js?v=<%= roomAssetVersions.runtime %>"></script>
-    <script type="module" src="/script.js?v=<%= roomAssetVersions.mainScript %>"></script>
+    <% if (piikPrototype) { %><script defer data-room-startup="screen" src="/vendor/piik-client.js?v=<%= roomAssetVersions.piikClient %>"></script><% } else { %><script defer data-room-startup="screen" src="/vendor/screen-sfu-client.js"></script><% } %>
+    <script defer data-room-startup="runtime" src="/js/room/boot-runtime.js?v=<%= roomAssetVersions.runtime %>"></script>
+    <script type="module" data-room-startup="module" src="/script.js?v=<%= roomAssetVersions.mainScript %>"></script>
 </body>
 </html>

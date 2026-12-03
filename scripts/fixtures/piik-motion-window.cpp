@@ -5,6 +5,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
+#include <memory>
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
@@ -70,11 +71,24 @@ int main(int argc,char** argv) {
     FILETIME creation{},exit{},kernel{},user{};GetProcessTimes(GetCurrentProcess(),&creation,&exit,&kernel,&user);
     const auto created=(uint64_t(creation.dwHighDateTime)<<32)|creation.dwLowDateTime;
     std::cout<<"{\"hwnd\":\""<<uint64_t(reinterpret_cast<UINT_PTR>(window))<<"\",\"pid\":"<<GetCurrentProcessId()<<",\"creationTime\":\""<<created<<"\",\"width\":"<<width<<",\"height\":"<<height<<"}"<<std::endl;
+    // A coarse sleep can place two distinct presents in the same compositor
+    // refresh even when the one-second render counter still reads 60 FPS.
+    std::unique_ptr<void, decltype(&CloseHandle)> timer(CreateWaitableTimerExW(
+        nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE), CloseHandle);
     const auto start=std::chrono::steady_clock::now();unsigned frames=0,late=0;
     for(unsigned f=0;f<seconds*60;++f){
       MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT)return 0;TranslateMessage(&msg);DispatchMessageW(&msg);}
       const auto due=start+std::chrono::nanoseconds(uint64_t(f)*1000000000/60);
-      std::this_thread::sleep_until(due);
+      const auto remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(
+          due - std::chrono::steady_clock::now()).count();
+      if (remaining > 0) {
+        LARGE_INTEGER timeout{};
+        timeout.QuadPart = -(remaining + 99) / 100;
+        if (timer && SetWaitableTimer(timer.get(), &timeout, 0, nullptr, nullptr, FALSE))
+          WaitForSingleObject(timer.get(), INFINITE);
+        else
+          std::this_thread::sleep_until(due);
+      }
       if(std::chrono::steady_clock::now()>due+std::chrono::milliseconds(17))late++;
       float values[]{float(f),float(width),float(height),0};D3D11_MAPPED_SUBRESOURCE mapped{};
       Check(context->Map(params.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));std::memcpy(mapped.pData,values,sizeof(values));context->Unmap(params.Get(),0);

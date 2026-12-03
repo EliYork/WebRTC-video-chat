@@ -6,6 +6,8 @@ function createUpdates({
     log,
     prepareInstall,
     recoverInstall = async () => true,
+    preferences,
+    noticeDelay = () => 2000 + Math.floor(Math.random() * 10000),
     timers = { setTimeout, clearTimeout, setInterval, clearInterval },
 }) {
     let status = 'idle',
@@ -18,7 +20,7 @@ function createUpdates({
         token = null;
     let cancelled = false,
         phase = 'check',
-        installAttempt;
+        installAttempt, noticeTimer, announcedVersion = '', skippedVersion = '';
     const listeners = new Set();
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;
@@ -40,6 +42,7 @@ function createUpdates({
         error,
         lastChecked,
         canCancel: status === 'downloading' && Boolean(token),
+        mode: preferences?.getUpdateMode() || '',
     });
     const publish = () => {
         if (stopped) return;
@@ -48,6 +51,11 @@ function createUpdates({
     const update = (next) => {
         status = next;
         publish();
+    };
+    const autoDownload = () => {
+        const mode = preferences?.getUpdateMode();
+        if ((mode === 'download' || mode === 'on-exit') && version !== skippedVersion)
+            void download();
     };
     const taskbar = (value) => {
         const win = window();
@@ -132,8 +140,8 @@ function createUpdates({
         taskbar(-1);
         update('downloaded');
     });
-    async function check() {
-        if (busy || stopped || ['downloaded', 'installing'].includes(status))
+    async function check(refreshDownloaded = false) {
+        if (busy || stopped || status === 'installing' || (status === 'downloaded' && !refreshDownloaded))
             return;
         busy = true;
         phase = 'check';
@@ -157,6 +165,7 @@ function createUpdates({
         } finally {
             busy = false;
             publish();
+            autoDownload();
         }
     }
     async function download() {
@@ -181,6 +190,7 @@ function createUpdates({
     function cancel() {
         if (stopped || status !== 'downloading' || !token) return;
         cancelled = true;
+        skippedVersion = version;
         token.cancel();
         taskbar(-1);
         update('cancelled');
@@ -207,7 +217,26 @@ function createUpdates({
             publish();
         }
     }
-    // Background checks publish state without downloading or opening windows.
+    function isNewer(offeredVersion, currentVersion) {
+        const current = currentVersion.split('.').slice(0, 3).map(Number);
+        const offered = offeredVersion.split('.').map(Number);
+        const difference = offered.map((part, i) => part - current[i]).find((part) => part !== 0);
+        return difference > 0;
+    }
+    function notice(offeredVersion) {
+        if (stopped || typeof offeredVersion !== 'string' || !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(offeredVersion) ||
+            (announcedVersion && !isNewer(offeredVersion, announcedVersion)) || !isNewer(offeredVersion, app.getVersion())) return;
+        announcedVersion = offeredVersion;
+        if (noticeTimer !== undefined) timers.clearTimeout(noticeTimer);
+        const checkNotice = () => {
+            noticeTimer = undefined;
+            if (busy) noticeTimer = timers.setTimeout(checkNotice, noticeDelay());
+            else if (!['available', 'downloaded'].includes(status) || isNewer(announcedVersion, version)) void check(true);
+        };
+        noticeTimer = timers.setTimeout(checkNotice, noticeDelay());
+        noticeTimer.unref?.();
+    }
+    // Checks use the client's configured feed; a server notice carries only a version hint.
     const startup = timers.setTimeout(() => void check(), 3000);
     const periodic = timers.setInterval(() => void check(), 6 * 60 * 60 * 1000);
     startup.unref?.();
@@ -217,6 +246,19 @@ function createUpdates({
         download,
         cancel,
         install,
+        notice,
+        setMode(value) {
+            preferences?.setUpdateMode(value);
+            if (value !== 'manual' && value !== '') skippedVersion = '';
+            publish();
+            autoDownload();
+        },
+        installOnExit() {
+            if (preferences?.getUpdateMode() !== 'on-exit' || busy || status !== 'downloaded') return;
+            try {
+                if (!updater.install(true, false)) log('update-install-on-exit-failed');
+            } catch (failure) { log(`update-install-on-exit-failed ${failure.message}`); }
+        },
         snapshot,
         subscribe(listener) {
             listeners.add(listener);
@@ -229,6 +271,7 @@ function createUpdates({
             listeners.clear();
             timers.clearTimeout(startup);
             timers.clearInterval(periodic);
+            if (noticeTimer !== undefined) timers.clearTimeout(noticeTimer);
         },
     };
 }

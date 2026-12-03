@@ -22,7 +22,11 @@ import { runNativeScenario } from './piik-native-scenario.mjs';
 import { runNativePerformance } from './piik-performance-scenario.mjs';
 const webCodec = process.argv.includes('--av1') ? 'AV1' : process.argv.includes('--h264') ? 'H264' : 'VP8';
 const measureCodec = process.argv.includes('--measure');
+const ownedTab = process.argv.includes('--owned-tab');
+const webPresets = ownedTab || process.argv.includes('--web-presets');
 const bitrateSweep = process.argv.includes('--bitrate-sweep');
+const sfuOnly = process.argv.includes('--sfu-only');
+const forwarding = sfuOnly || process.argv.includes('--forwarding');
 const sweep1080p60 = bitrateSweep && process.argv.includes('--1080p60');
 const sweepPreset = sweep1080p60
     ? { width: 1920, height: 1080, frameRate: 60 }
@@ -35,7 +39,7 @@ assert.ok(sweepRates.every(rate => Number.isFinite(rate) && rate > 0 && rate <= 
 const work = mkdtempSync(join(tmpdir(), 'piik-platform-'));
 const artifacts = resolve(process.env.PIIK_TEST_ARTIFACTS || 'integrations/piik/artifacts');
 mkdirSync(artifacts, { recursive: true });
-const piik = await startPiikLocal();
+const piik = await startPiikLocal({ sfuOnly, forwarding });
 const reservation = createServer();
 reservation.listen(40000 + Math.floor(Math.random() * 10000), '127.0.0.1');
 await once(reservation, 'listening');
@@ -98,17 +102,17 @@ const send = (method, params = {}, sessionId) =>
             })
         );
     });
-const evaluate = async (s, expression) => {
+const evaluate = async (s, expression, userGesture = false) => {
     const r = await send(
         'Runtime.evaluate',
-        { expression, returnByValue: true, awaitPromise: true },
+        { expression, returnByValue: true, awaitPromise: true, userGesture },
         s
     );
     if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails));
     return r.result.value;
 };
 const click = (s, selector) =>
-    evaluate(s, `document.querySelector(${JSON.stringify(selector)}).click()`);
+    evaluate(s, `document.querySelector(${JSON.stringify(selector)}).click()`, ownedTab);
 const screenshot = async (s, name) => {
     const { data } = await send('Page.captureScreenshot', { format: 'png' }, s);
     writeFileSync(join(artifacts, name + '.png'), Buffer.from(data, 'base64'));
@@ -239,7 +243,20 @@ const probe = `(() => {
         return createAnswer.call(this,options);
     };
     let factory; Object.defineProperty(window,'io',{configurable:true,get(){return factory;},set(value){factory=new Proxy(value,{apply(T,self,args){const socket=Reflect.apply(T,self,args);window.__socket=socket;socket.onAnyOutgoing((event)=>{if(event==='voice:diagnostics:checkpoint') window.__diagnosticCheckpoint=Date.now();});socket.on('piik:message',({sessionId,message})=>{(window.__piikMessages??=[]).push({sessionId,type:message.type,phase:message.phase,revision:message.revision});});return socket;}});}});
+    const displayMedia=navigator.mediaDevices.getDisplayMedia?.bind(navigator.mediaDevices);
     navigator.mediaDevices.getDisplayMedia=async(options)=>{
+        if (${ownedTab}) {
+            navigator.mediaDevices.setCaptureHandleConfig({handle:'preset-test',permittedOrigins:[location.origin]});
+            const stream=await displayMedia({...options,video:{...options.video,displaySurface:'browser'},audio:false,
+                preferCurrentTab:true,selfBrowserSurface:'include',monitorTypeSurfaces:'exclude',surfaceSwitching:'exclude'});
+            const video=stream.getVideoTracks()[0];
+            if(video?.getSettings().displaySurface!=='browser'||video.getCaptureHandle()?.handle!=='preset-test'){
+                stream.getTracks().forEach(t=>t.stop());
+                throw Error('Expected the test tab as the capture source');
+            }
+            window.__capture=stream;
+            return stream;
+        }
         window.__lastCaptureOptions=options;
         if(window.__cancelNextCapture){
             window.__cancelNextCapture=false;
@@ -255,7 +272,7 @@ const probe = `(() => {
         let captureTrack;
         const manualCadence=drawMotion && preset.frameRate===60;
         let nextFrameAt=performance.now();
-        const timer=setInterval(()=>{
+        const timer=useDisplayTrack ? null : setInterval(()=>{
             if (drawMotion) {
                 if (manualCadence) {
                     const now=performance.now();
@@ -273,7 +290,7 @@ const probe = `(() => {
             context.fillStyle='white';context.fillRect((frame*17)%1200,120,80,440);
         },manualCadence ? 4 : drawMotion ? 1000/preset.frameRate : 16);
         const stream=useDisplayTrack
-            ? await navigator.mediaDevices.getUserMedia({video:{width:{exact:1920},height:{exact:1080},frameRate:30}})
+            ? await navigator.mediaDevices.getUserMedia({video:{width:{exact:${webPresets ? 3840 : 1920}},height:{exact:${webPresets ? 2160 : 1080}},frameRate:${webPresets ? 60 : 30}}})
             : canvas.captureStream(manualCadence ? 0 : preset.frameRate);
         let audioContext;
         if(options.audio){
@@ -341,7 +358,7 @@ const mediaRequest = (s, input) =>
         s,
         `new Promise(done=>__socket.emit('piik:request',${JSON.stringify(input)},done))`
     );
-const share = async (s) => {
+const share = async (s, routeMode) => {
     await click(s, '#shareScreen');
     await evaluate(
         s,
@@ -352,6 +369,7 @@ const share = async (s) => {
                 field.dispatchEvent(new Event('change',{bubbles:true}));
             };
             select('codec','${webCodec.toLowerCase()}');
+            if (${JSON.stringify(routeMode ?? null)}) select('route-mode',${JSON.stringify(routeMode ?? null)});
             if (${webCodec === 'AV1' || measureCodec || bitrateSweep}) select('frame-rate','30');
             if (${bitrateSweep}) {
                 select('resolution','${sweepPreset.height}p');
@@ -471,7 +489,9 @@ try {
         executable,
         [
             '--headless=new',
+            ...(ownedTab ? ['--window-size=3900,2280','--force-device-scale-factor=1'] : []),
             '--mute-audio',
+            ...(forwarding ? ['--allow-loopback-in-peer-connection'] : []),
             ...(process.argv.includes('--gpu-receiver') ? [] : ['--disable-gpu']),
             '--disable-background-timer-throttling',
             '--disable-renderer-backgrounding',
@@ -480,8 +500,8 @@ try {
             '--no-default-browser-check',
             '--remote-debugging-port=0',
             `--user-data-dir=${join(work, 'profile')}`,
-            '--use-fake-device-for-media-stream',
-            '--use-fake-ui-for-media-stream',
+            webPresets ? '--use-fake-device-for-media-stream=fps=60' : '--use-fake-device-for-media-stream',
+            ...(ownedTab ? ['--auto-accept-camera-and-microphone-capture','--auto-accept-this-tab-capture'] : ['--use-fake-ui-for-media-stream']),
             '--autoplay-policy=no-user-gesture-required',
             'about:blank',
         ],
@@ -518,7 +538,79 @@ try {
                 m.params.args.map((a) => a.value ?? a.description).join(' ')
             );
     });
-    if (process.argv.some(a => a.startsWith('--performance='))) {
+    if (sfuOnly && process.argv.includes('--native')) {
+        const report = await runNativeScenario({ open, evaluate, click, wait, mediaRequest, port, work, screenshot, sfuOnly });
+        assert.deepEqual(errors, []);
+        console.log(JSON.stringify(report, null, 2));
+    } else if (forwarding) {
+        const publisher = await open(), viewer = await open();
+        for (const tab of [publisher, viewer]) {
+            await click(tab, '#stageJoinVoice');
+            await wait(() => evaluate(tab, `document.querySelector('#destroyPeer').dataset.sessionAction==='hangup'`), 'voice joined');
+        }
+        assert.deepEqual(await evaluate(publisher, `(() => {
+            const rules = document.querySelector('[data-screen-share-route-mode]');
+            return [rules.value, rules.options[0].disabled, rules.options[1].disabled];
+        })()`), [sfuOnly ? 'auto' : 'p2p', sfuOnly, false]);
+        await click(publisher, '#shareScreen');
+        for (const [width, height] of [[1280, 800], [375, 812]]) {
+            await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, publisher);
+            assert.equal(await evaluate(publisher, `(() => {
+                const body = document.querySelector('.share-dialog-body');
+                const field = document.querySelector('[data-screen-share-route-mode]');
+                field.scrollIntoView({ block: 'nearest' });
+                return field.getBoundingClientRect().width > 0 && body.scrollWidth === body.clientWidth;
+            })()`), true);
+            const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, publisher);
+            writeFileSync(join(artifacts, `sharing-forwarding-${width}.png`), Buffer.from(shot.data, 'base64'));
+        }
+        await send('Emulation.clearDeviceMetricsOverride', {}, publisher);
+        await click(publisher, '.share-dialog-close');
+        await share(publisher, 'auto');
+        let directTrack;
+        const viewingVideo = `[...document.querySelectorAll('#video-grid video')].find(v=>v.videoWidth>0 && v.closest('.video-tile')?.id!=='local-video')`;
+        if (!sfuOnly) {
+            await wait(() => receiving(viewer), 'automatic mode starts on the working P2P path');
+            assert.equal(await evaluate(viewer, `__piikMessages.some(message => message.type === 'sfu-config')`), false);
+            directTrack = await evaluate(viewer, `${viewingVideo}.srcObject.getVideoTracks()[0].id`);
+            // Make the established direct stream fail and prevent its direct retry from negotiating.
+            await evaluate(publisher, `(() => {
+                const emit = __socket.emit;
+                __socket.emit = function (event, input, ack) {
+                    if (event === 'piik:request' && input.action === 'send' && input.message.type === 'signal') {
+                        ack(null, { ok: true });
+                        return this;
+                    }
+                    return emit.apply(this, arguments);
+                };
+            })()`);
+            await evaluate(viewer, `(() => {
+                const track = ${viewingVideo}.srcObject.getVideoTracks()[0];
+                track.stop();
+                track.dispatchEvent(new Event('ended'));
+            })()`);
+        }
+        try {
+            await wait(() => evaluate(viewer, `(() => {
+                const video = ${viewingVideo};
+                return !!video && video.srcObject?.getVideoTracks()[0]?.id !== ${JSON.stringify(directTrack ?? null)};
+            })()`), 'viewer decodes media through Piik SFU', 35000);
+        } catch (error) {
+            for (const tab of [publisher, viewer]) {
+                warnings.push(JSON.stringify(await evaluate(tab, `({messages: __piikMessages?.map(({type, phase, revision}) => ({type, phase, revision})), connections: __pcs.map(pc => [pc.connectionState, pc.iceConnectionState, pc.signalingState])})`)));
+            }
+            warnings.push(piik.logs());
+            throw error;
+        }
+        assert.equal(await evaluate(viewer, `__piikMessages.some(message => message.type === 'sfu-config')`), true);
+        await click(publisher, '[data-local-share-controls] [data-share-action="quality"]');
+        assert.equal(await evaluate(publisher, `document.querySelector('[data-screen-share-route-mode]').disabled`), true);
+        await click(publisher, '.share-dialog-close');
+        await click(publisher, '[data-local-share-controls] [data-share-action="stop"]');
+        await wait(async () => (await mediaRequest(viewer, { action: 'list' })).shares?.length === 0, 'SFU publication cleaned up');
+        assert.deepEqual(errors, []);
+        console.log('Piik SFU decoded video, kept the active rule fixed and cleaned up');
+    } else if (process.argv.some(a => a.startsWith('--performance='))) {
         const report = await runNativePerformance({ open, evaluate, click, wait, send, port, work });
         console.log(JSON.stringify({ tag: report.tag, preset: report.preset, appCpuCores: report.appCpuCores,
             retainedLogBytes: report.retainedLogBytes, intervals: report.intervals }, null, 2));
@@ -538,6 +630,111 @@ try {
             JSON.stringify(report, null, 2)
         );
         console.log(JSON.stringify(report, null, 2));
+    } else if (webPresets) {
+        const publisher = await open(), viewer = await open();
+        for (const peer of [publisher, viewer]) {
+            await click(peer, '#stageJoinVoice');
+            await wait(() => evaluate(peer, `document.querySelector('#destroyPeer').dataset.sessionAction==='hangup'`), 'voice joined');
+        }
+        if (ownedTab) {
+            const { windowId } = await send('Browser.getWindowForTarget', {}, publisher);
+            await send('Browser.setContentsSize', { windowId, width: 3840, height: 2160 }, publisher);
+            await send('Emulation.clearDeviceMetricsOverride', {}, publisher);
+            await evaluate(publisher, `(()=>{
+                const pattern=document.createElement('div');
+                pattern.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:10000;background:repeating-linear-gradient(45deg,#6c8996 0 60px,#24425e 61px 120px)';
+                document.body.append(pattern);
+                pattern.animate([{transform:'translateX(-40px)'},{transform:'translateX(40px)'}],{duration:700,iterations:Infinity,direction:'alternate'});
+            })()`);
+        } else {
+            await evaluate(publisher, 'window.__useDisplayTrack=true');
+        }
+        await share(publisher);
+        await wait(() => receiving(viewer), 'initial display share');
+        if (ownedTab) {
+            // Edge adds a capture indicator after sharing starts. Size the captured
+            // content itself so 1080p and 4K can be verified pixel for pixel.
+            const { windowId, bounds } = await send('Browser.getWindowForTarget', {}, publisher);
+            const viewport = await evaluate(publisher, '({width:innerWidth,height:innerHeight})');
+            await send('Browser.setWindowBounds', { windowId, bounds: {
+                width: bounds.width + 3840 - viewport.width, height: bounds.height + 2160 - viewport.height,
+            } }, publisher);
+            await wait(() => evaluate(publisher, 'innerWidth===3840 && innerHeight===2160'), '4K captured tab viewport');
+        }
+        const source = await evaluate(publisher, `(()=>{
+            const caps=__capture.getVideoTracks()[0].getCapabilities();
+            return { viewportWidth:innerWidth, viewportHeight:innerHeight, maxWidth:caps.width?.max, maxHeight:caps.height?.max };
+        })()`);
+        const publication = (await mediaRequest(viewer, { action: 'list' })).shares[0].id;
+        const sample = () => evaluate(viewer, `__mediaStats().then(rows=>rows.find(r=>r.type==='inbound-rtp' && r.kind==='video' && r.framesDecoded>0))`);
+        const senderSample = () => evaluate(publisher, `(async()=>{
+            const pc=__pcs.find(pc=>pc.connectionState==='connected' && pc.getSenders().some(s=>s.track?.kind==='video'));
+            const stats=await pc.getStats();
+            const video=[...stats.values()].find(r=>r.type==='outbound-rtp' && r.kind==='video');
+            const source=stats.get(video.mediaSourceId);
+            return { timestamp:video.timestamp, encoded:video.framesEncoded, sourceFrames:source?.frames,
+                sourceFps:source?.framesPerSecond, encoder:video.encoderImplementation, limited:video.qualityLimitationReason };
+        })()`);
+        const intervals = [];
+        for (const preset of ['720p', '1080p', '1440p', '2160p', 'auto']) {
+            for (const rate of [15, 30, 60]) {
+                await click(publisher, '[data-local-share-controls] [data-share-action="quality"]');
+                await evaluate(publisher, `(() => {
+                    for (const [name, value] of [['resolution', '${preset}'], ['frame-rate', '${rate}']]) {
+                        const field = document.querySelector('[data-screen-share-'+name+']');
+                        field.value = value;
+                        field.dispatchEvent(new Event('change', {bubbles:true}));
+                    }
+                })()`);
+                await click(publisher, '[data-screen-share-start]');
+                await wait(() => evaluate(publisher, `!document.querySelector('dialog').open`), 'quality acknowledged');
+                const expected = await evaluate(publisher, `__capture.getVideoTracks()[0].getSettings()`);
+                if (preset !== 'auto') {
+                    const ceiling = parseInt(preset, 10);
+                    if (ownedTab) {
+                        const scale = Math.min(1, ceiling / source.viewportHeight, (ceiling * 16 / 9) / source.viewportWidth);
+                        assert.ok(Math.abs(expected.width - source.viewportWidth * scale) <= 4 &&
+                            Math.abs(expected.height - source.viewportHeight * scale) <= 4,
+                        'capture fits the chosen preset and the actual tab aspect ratio');
+                    } else assert.equal(expected.height, ceiling);
+                }
+                await wait(async () => {
+                    const row = await sample();
+                    return row?.frameWidth === expected.width && row.frameHeight === expected.height;
+                }, `${preset}/${rate} arrives at viewer`);
+                await delay(2000);
+                const [before, senderBefore] = await Promise.all([sample(), senderSample()]);
+                await delay(4000);
+                const [after, senderAfter] = await Promise.all([sample(), senderSample()]);
+                const fps = 1000 * (after.framesDecoded-before.framesDecoded) / (after.timestamp-before.timestamp);
+                assert.equal(before.id, after.id);
+                assert.ok(fps > 0 && after.frameHeight === expected.height, 'viewer keeps decoding the requested size');
+                const seconds = (senderAfter.timestamp - senderBefore.timestamp) / 1000;
+                const result = { preset, rate, width: after.frameWidth, height: after.frameHeight, decodedFps: fps,
+                    sourceFps: Number.isFinite(senderBefore.sourceFrames) && Number.isFinite(senderAfter.sourceFrames)
+                        ? (senderAfter.sourceFrames - senderBefore.sourceFrames) / seconds : senderAfter.sourceFps,
+                    encodedFps: (senderAfter.encoded - senderBefore.encoded) / seconds,
+                    encoder: senderAfter.encoder, limited: senderAfter.limited };
+                intervals.push(result);
+                console.log(JSON.stringify(result));
+            }
+        }
+        assert.equal((await mediaRequest(viewer, { action: 'list' })).shares[0].id, publication);
+        assert.deepEqual(errors, []);
+        const autoSizes = new Set(intervals.filter(row => row.preset === 'auto').map(row => `${row.width}x${row.height}`));
+        assert.equal(autoSizes.size, 1, 'changing only FPS preserves the automatic size of a stable source');
+        if (ownedTab) {
+            await click(viewer, '#destroyPeer');
+            await wait(() => evaluate(viewer, `document.querySelector('#destroyPeer').dataset.sessionAction!=='hangup'`), 'viewer leaves');
+            const nextViewer = await open();
+            await click(nextViewer, '#stageJoinVoice');
+            await wait(() => receiving(nextViewer), 'same tab capture reaches the next viewer');
+            assert.equal((await mediaRequest(nextViewer, { action: 'list' })).shares[0].id, publication);
+            assert.equal(await evaluate(publisher, `__capture.getVideoTracks()[0].readyState`), 'live');
+            assert.deepEqual(errors, []);
+        }
+        const name = ownedTab ? 'owned-tab-presets.json' : 'web-presets.json';
+        writeFileSync(join(artifacts, name), JSON.stringify({ source: ownedTab ? 'browser-tab' : 'fake-camera', ...source, codec: webCodec, intervals }, null, 2));
     } else if (bitrateSweep) {
         const publisher = await open();
         const viewer = await open();
@@ -606,6 +803,10 @@ try {
         await evaluate(a, 'window.__useDisplayTrack=true');
         await share(a);
         await wait(() => receiving(b), 'Piik video in original stage');
+        const browserShareSender = `__pcs.filter(pc=>pc.connectionState==='connected').flatMap(pc=>pc.getSenders()).find(s=>s.track?.kind==='video')`;
+        const requestedFramerate = webCodec === 'AV1' || measureCodec ? 30 : 60;
+        await wait(() => evaluate(a, `${browserShareSender}?.getParameters().encodings.some(e=>e.maxFramerate===${requestedFramerate} && e.maxBitrate===50000000)`),
+            'Piik starts with the 50 Mbps adaptive browser ceiling');
         await wait(() => evaluate(a, `!document.querySelector('dialog').open`), 'sharing dialog closes on success');
         assert.notEqual(await evaluate(a, '__lastCaptureOptions.audio'), false, 'capture follows the existing checked source-audio preference; test output remains muted');
         const shareAudioSender = `__pcs.flatMap(pc=>pc.getSenders()).find(sender=>sender.track === __capture.getAudioTracks()[0])`;
@@ -626,6 +827,12 @@ try {
         await wait(() => evaluate(b, `${remoteVideo}?.videoWidth === 1280 && ${remoteVideo}?.videoHeight === 720`), '720p reaches the viewer');
         assert.equal(await evaluate(b, `${remoteVideo}.srcObject.getVideoTracks()[0].id`), remoteTrackId, 'live quality preserves the received track');
         const codecSample = measureCodec ? await sampleCodec(a, b, remoteVideo) : undefined;
+        await click(a, '[data-local-share-controls] [data-share-action="quality"]');
+        await evaluate(a, `(()=>{const bitrate=document.querySelector('[data-screen-share-bitrate]');bitrate.value='0';bitrate.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+        await click(a, '[data-screen-share-start]');
+        await wait(() => evaluate(a, `!document.querySelector('dialog').open && ${browserShareSender}?.getParameters().encodings.some(e=>e.maxFramerate===30 && e.maxBitrate===50000000)`),
+            'returning to adaptive mode restores the 50 Mbps ceiling on the same track');
+        assert.equal((await mediaRequest(b, { action: 'list' })).shares[0].id, publicationId);
         await click(a, '[data-local-share-controls] [data-share-action="source"]');
         await evaluate(a, '__cancelNextCapture=true');
         await click(a, '[data-screen-share-start]');

@@ -90,6 +90,10 @@ function createPanels({
             send(entry);
             return;
         }
+        if (action === 'update-mode' && entry.updates) {
+            entry.updates.setMode(value);
+            return;
+        }
         if (!['check', 'download', 'cancel', 'install'].includes(action))
             throw Error('Unknown settings action');
         if (entry.updates) await entry.updates[action]();

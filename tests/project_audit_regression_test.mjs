@@ -235,7 +235,7 @@ test('real PeerJS registration binds admission and same-room relay to the live c
         assert.equal(landing.status, 302);
         assert.equal(landing.headers.get('location'), '/room/lobby');
         const html = await (await fetch(base + '/room/lobby')).text();
-        const assets = [...html.matchAll(/(?:href|src)="(\/style\.css|\/script\.js|\/js\/room\/boot-runtime\.js)\?v=([a-f0-9]{64})"/g)];
+        const assets = [...html.matchAll(/<[^>]+data-room-startup="[^"]+"[^>]+(?:href|src)="(\/style\.css|\/script\.js|\/js\/room\/boot-runtime\.js)\?v=([a-f0-9]{64})"/g)];
         assert.deepEqual(assets.map(match => match[1]), ['/style.css', '/js/room/boot-runtime.js', '/script.js']);
         await Promise.all(assets.map(async ([, path, hash]) => {
             const response = await fetch(`${base}${path}?v=${hash}`);

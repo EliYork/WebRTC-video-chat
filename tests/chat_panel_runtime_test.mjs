@@ -1664,10 +1664,8 @@ const bindPageNetworkHandlers = (fixture) => {
         socket: fixture.socket,
         sidebarRuntime: { setConnectionState() {} },
         peerRetryController: { setOnline() {} },
-        voiceSessionRuntime: {
-            socketDisconnected: () => false,
-            getSnapshot: () => ({ desiredVoiceState: 'left' }),
-        },
+        voiceSessionRuntime: { socketDisconnected: () => false },
+        resumeVoiceSignaling() {},
         notifyMediaDock() {},
         voiceMediaDebug: { record() {} },
     });

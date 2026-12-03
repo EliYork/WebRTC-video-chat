@@ -32,17 +32,13 @@
         return [{ 路径: record.path, 启动码率提示_kbps: record.startBitrateKbps,
             状态: record.status, 请求: record.requested, 实际接受: applied, 不一致字段: mismatches }];
     });
-    // Per outgoing video, not a server/global bandwidth reservation. Leave
-    // nominal headroom on a 30 Mbps path for audio, transport and retransmits.
-    // Congestion control still decides the actual rate (including for P2P).
-    const SCREEN_MAX_BITRATE = 27000000;
     const register = (track, options = {}) => {
         if (track?.kind !== 'video') return;
         const game = options.mode === 'game';
         const requestedBitrate = Number(options.maxBitrate);
         tracks.set(track, {
             frameRate: options.frameRate || (game ? 60 : 30),
-            maxBitrate: Number.isFinite(requestedBitrate) && requestedBitrate > 0 ? Math.min(SCREEN_MAX_BITRATE, requestedBitrate) : SCREEN_MAX_BITRATE,
+            maxBitrate: Number.isFinite(requestedBitrate) && requestedBitrate > 0 ? requestedBitrate : undefined,
             degradationPreference: 'maintain-resolution',
         });
         // Preserve desktop detail rather than preferring resolution reduction.
@@ -113,8 +109,8 @@
                             if (track.kind === 'video')
                                 parameters.degradationPreference = policy.degradationPreference;
                             parameters.encodings.forEach((encoding) => {
-                                // Lower FPS must not also reduce the detail budget.
-                                encoding.maxBitrate = policy.maxBitrate;
+                                if (policy.maxBitrate === undefined) delete encoding.maxBitrate;
+                                else encoding.maxBitrate = policy.maxBitrate;
                                 if (track.kind === 'video') {
                                     encoding.maxFramerate = policy.frameRate;
                                     encoding.scaleResolutionDownBy = 1;

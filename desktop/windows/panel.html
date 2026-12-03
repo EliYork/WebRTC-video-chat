@@ -65,6 +65,18 @@
                     </button>
                 </div>
                 <p id="checked-at" class="meta"></p>
+                <!-- The update action stays primary. This preference uses the existing settings select. -->
+                <div id="update-preferences" class="update-preferences" hidden>
+                    <label for="update-mode">自动更新</label>
+                    <select id="update-mode" aria-describedby="update-mode-detail">
+                        <option value="">请选择（默认手动）</option>
+                        <option value="manual">不自动更新</option>
+                        <option value="download">自动下载，手动安装</option>
+                        <option value="on-exit">自动下载，退出时安装</option>
+                    </select>
+                    <p id="update-mode-detail" class="meta"></p>
+                    <p id="update-mode-feedback" class="meta" role="status"></p>
+                </div>
             </section>
             <p
                 id="announcement"

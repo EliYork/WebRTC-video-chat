@@ -194,7 +194,7 @@
             if (isNewSession) {
                 release();
                 activeSession = session;
-                hidden = false;
+                hidden = true;
             } else if (mediaElement && mediaElement !== nextMediaElement) {
                 clearOwnedMediaElement();
             }

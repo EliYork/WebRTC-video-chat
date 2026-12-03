@@ -31,6 +31,58 @@ export const platformShareStatusSchema = z.object({ ...responseBase, type: z.lit
   audio: z.enum(["none", "active", "failed"]),
 }).strict();
 `;
+    } else if (file.endsWith('/media/quality.ts')) {
+        text = editOnce(text, 'maxVideoBitrate: 240_000_000,', 'maxVideoBitrate: 50_000_000,');
+    } else if (file.endsWith('/media/sender-video-track.ts')) {
+        // Chromium pins the tab capture format while a clone of the capture track is live.
+        // Give each sender its own frame pipe, and leave the tab track with the publisher.
+        text = editOnce(text, 'const inputs =', 'const tabOutputs = new WeakSet<MediaStreamTrack>();\nconst inputs =');
+        const cloneSetup = `  const input = source.clone();
+  input.contentHint = source.contentHint || "motion";
+  input.enabled = source.enabled;`;
+        text = editOnce(text, cloneSetup, `  const cloneInput = () => {
+    const clone = source.clone();
+    clone.contentHint = source.contentHint || "motion";
+    clone.enabled = source.enabled;
+    return clone;
+  };`);
+        text = editOnce(text, 'if (!Processor || !Generator || !source.getSettings().displaySurface || input.readyState !== "live") return input;',
+            `const surface = source.getSettings().displaySurface;
+  if (!Processor || !Generator || !surface || source.readyState !== "live") return cloneInput();
+  const sharedTab = surface === "browser";
+  const input = sharedTab ? source : cloneInput();`);
+        text = editOnce(text, '    return input;', '    return sharedTab ? cloneInput() : input;');
+        text = editOnce(text, '  input.enabled = true;', '  if (sharedTab) tabOutputs.add(track);\n  else input.enabled = true;');
+        text = editOnce(text, '  track.contentHint = input.contentHint;', '  track.contentHint = input.contentHint || "motion";');
+        text = editOnce(text, '      input.stop();', '      if (!sharedTab) input.stop();');
+        text = editOnce(text, '  input?.track.stop();', '  if (!tabOutputs.has(track)) input?.track.stop();');
+        text = editOnce(text, '  const input = inputs.get(track)?.track;', `  if (tabOutputs.has(track)) return Promise.resolve();
+  const input = inputs.get(track)?.track;`);
+        text = editOnce(text, '  if (!input) return track.applyConstraints(constraints);', `  if (!input && track.getSettings().displaySurface !== "browser") return track.applyConstraints(constraints);`);
+        text = editOnce(text, '  return input.applyConstraints({ ...constraints,', '  return (input ?? track).applyConstraints({ ...constraints,');
+    } else if (file.endsWith('/media/candidate-quality-probe.ts')) {
+        text = editOnce(text, '    bitrateKbps,\n    intervalFramesDecoded,',
+            '    bitrateKbps,\n    intervalFramesDecoded,\n    intervalFreezeDurationMs,');
+        text = editOnce(text, '    framesPerSecond === null ||\n    intervalFramesDecoded === null ||',
+            '    intervalFramesDecoded === null ||\n    !Number.isFinite(intervalFramesDecoded) ||');
+        text = editOnce(text, '    !Number.isFinite(framesPerSecond) ||',
+            '    (framesPerSecond !== null && (!Number.isFinite(framesPerSecond) || framesPerSecond <= 0)) ||');
+        text = editOnce(text, '    framesPerSecond <= 0 ||\n', '');
+        text = editOnce(text, `  return {
+    timestampMs: sampleTimestampMs,
+    windowMs: sampleWindowMs,
+    pixels: frameWidth * frameHeight,
+    framesPerSecond: Math.round(framesPerSecond),`, `  const windowFps = intervalFramesDecoded * 1_000 / sampleWindowMs;
+  const decodedFps = framesPerSecond === null ? windowFps : Math.min(windowFps, framesPerSecond);
+  // A counter increase can include a freeze that started before this window.
+  // Discount catch-up bursts without treating a delivering route as dead.
+  const freezeMs = intervalFreezeDurationMs ?? 0;
+  const frozenFraction = Number.isFinite(freezeMs) ? Math.min(0.5, Math.max(0, freezeMs / sampleWindowMs)) : 0;
+  return {
+    timestampMs: sampleTimestampMs,
+    windowMs: sampleWindowMs,
+    pixels: frameWidth * frameHeight,
+    framesPerSecond: Math.round(decodedFps * (1 - frozenFraction)),`);
     } else if (file.endsWith('/webrtc/video-codec.ts')) {
         text = editOnce(text, '  primary: BrowserVideoCodec;', '  primary: BrowserVideoCodec | "av1";');
         text = editOnce(text, '  const vp8 = vp8Codecs(codecs);', `  const vp8 = vp8Codecs(codecs);
@@ -79,7 +131,7 @@ export const platformShareStatusSchema = z.object({ ...responseBase, type: z.lit
     return text;
 }
 export const piikClientOverlay = { name: 'piik-share-control', setup(build) {
-    build.onLoad({ filter: /[\\/]src[\\/]client[\\/](native[\\/](client|wire)|webrtc[\\/](viewer-peer|video-codec))\.ts$/ }, args => ({
+    build.onLoad({ filter: /[\\/]src[\\/]client[\\/](media[\\/](quality|candidate-quality-probe|sender-video-track)|native[\\/](client|wire)|webrtc[\\/](viewer-peer|video-codec))\.ts$/ }, args => ({
         contents: patchPiikClient(args.path.replaceAll('\\', '/'), readFileSync(args.path, 'utf8')), loader: 'ts',
     }));
 } };

@@ -49,6 +49,13 @@ function render(state) {
     $('#client-version').textContent = info.clientVersion;
     $('#web-version').textContent = info.webVersion;
     $('#server-origin').textContent = info.origin;
+    $('#update-preferences').hidden = !u;
+    $('#update-mode').value = u?.mode || '';
+    $('#update-mode-detail').textContent = u?.mode === 'on-exit'
+        ? '下载完成后，正常退出客户端时安装，下次打开即为新版。'
+        : u?.mode === 'download'
+          ? '发现新版后在后台下载，由你确认何时安装。'
+          : '仍会提醒有新版，由你决定何时下载和安装。';
     const status = u?.status || 'preview',
         progress = u?.progress;
     const views = {
@@ -249,6 +256,20 @@ $('#close-behavior').addEventListener('change', async () => {
     } catch {
         select.value = current.preferences.closeBehavior;
         $('#preference-feedback').textContent = '保存失败，请重试。';
+    } finally {
+        select.disabled = false;
+    }
+});
+$('#update-mode').addEventListener('change', async () => {
+    const select = $('#update-mode');
+    const feedback = $('#update-mode-feedback');
+    select.disabled = true;
+    try {
+        await voiceSettings.action('update-mode', select.value);
+        feedback.textContent = '已保存。';
+    } catch {
+        select.value = current?.update?.mode || '';
+        feedback.textContent = '保存失败，请重试。';
     } finally {
         select.disabled = false;
     }

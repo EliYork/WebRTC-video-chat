@@ -85,3 +85,11 @@ test('retains observed native edge bandwidth limits and Piik receiver loss denom
     }));
     assert.ok(retainDiagnosticSamples([...ordinary, compact]).includes(compact));
 });
+
+test('compact diagnostics preserve the selected forwarding rule only for recognized values', () => {
+    const report = summarizeDiagnosticSample(sanitizeVoiceDiagnostic({
+        采样时间: '2026-12-02T14:18:58.814Z',
+        共享: ['auto', 'p2p', 'unrecognized'].map(routeMode => ({ 共享目标: { routeMode } })),
+    }));
+    assert.deepEqual(report.共享.map(share => share.目标?.routeMode), ['auto', 'p2p', undefined]);
+});

@@ -99,7 +99,7 @@ test('rendered room embeds CSP protected recovery before downloads and loads onl
         assert.equal(html.includes(`src="/vendor/piik-client.js?v=${roomAssetVersions.piikClient}"`), piikEnabled);
         assert.equal(html.includes('src="/vendor/screen-sfu-client.js"'), !piikEnabled);
         assert.ok(html.includes(`href="/style.css?v=${roomAssetVersions.stylesheet}"`));
-        assert.ok(html.indexOf('const roomBootstrap') < html.indexOf('data-room-startup-style href='));
+        assert.ok(html.indexOf('const roomBootstrap') < html.indexOf(' data-room-startup-style data-room-startup='));
         assert.ok(html.includes(`src="/js/room/boot-runtime.js?v=${roomAssetVersions.runtime}"`));
         assert.ok(html.includes(`src="/script.js?v=${roomAssetVersions.mainScript}"`));
     }));

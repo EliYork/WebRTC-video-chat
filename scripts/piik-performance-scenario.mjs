@@ -12,8 +12,14 @@ export async function runNativePerformance({ open, evaluate, click, wait, send, 
     const codec = process.argv.includes('--av1') ? 'av1' : 'h264';
     if (codec === 'av1' && !realWgc) throw Error('AV1 performance requires the real hardware capture path');
     const preset = process.argv.find(a => a.startsWith('--performance='))?.split('=')[1] || '2160p';
-    const [width, height, bitrate] = { '1080p': [1920, 1080, 6000000], '1440p': [2560, 1440, 10000000], '2160p': [3840, 2160, 15000000] }[preset] || [];
+    const frameRate = Number(process.argv.find(arg => arg.startsWith('--fps='))?.slice(6) ?? 60);
+    assert.ok([15, 30, 60].includes(frameRate), 'supported screen share frame rate');
+    if (frameRate !== 60 && !realWgc) throw Error('Lower frame rates require a live capture source');
+    const [width, height, bitrate] = { '720p': [1280, 720, 3000000], '1080p': [1920, 1080, 6000000], '1440p': [2560, 1440, 10000000], '2160p': [3840, 2160, 15000000] }[preset] || [];
     assert.ok(width, 'known bounded performance preset');
+    const adaptive = process.argv.includes('--adaptive-bitrate');
+    if (adaptive && !realWgc) throw Error('Adaptive bitrate measurements require a live encoder');
+    const selectedBitrate = adaptive ? 0 : bitrate;
     const home = resolve('integrations/piik/.build/performance');
     mkdirSync(home, { recursive: true });
     const publisher = await open('lobby', { desktop: true });
@@ -49,6 +55,7 @@ export async function runNativePerformance({ open, evaluate, click, wait, send, 
     const fixture = realWgc ? join(home, 'owned-wgc.exe') : resolve('integrations/piik/.build/synthetic-capture.exe');
     const executable = process.env.PIIK_PERF_APP || resolve('integrations/piik/.build/piik-app.exe');
     const tag = process.env.PIIK_PERF_TAG || 'baseline';
+    const reportName = frameRate === 60 ? `${tag}-${preset}` : `${tag}-${preset}-${frameRate}fps`;
     const logDir = join(work, 'native-logs');
     const launches = join(work, 'launches.txt');
     const app = spawn(executable, ['--site', `http://127.0.0.1:${port}`, '--config', join(work, 'app.json'),
@@ -78,7 +85,8 @@ export async function runNativePerformance({ open, evaluate, click, wait, send, 
             await wait(() => evaluate(s, `document.querySelector('#destroyPeer').dataset.sessionAction==='hangup'`), 'performance voice join');
         }
         await click(publisher, '#shareScreen');
-        await evaluate(publisher, `(()=>{for(const [sel,val]of [['[data-screen-share-resolution]','${preset}'],['[data-screen-share-frame-rate]','60'],['[data-screen-share-provider]','native'],['[data-screen-share-codec]','${codec}'],['[data-native-audio-mode]','none'],['[data-screen-share-bitrate]','${bitrate}']]){const e=document.querySelector(sel);e.value=val;e.dispatchEvent(new Event('change',{bubbles:true}));}})()`);
+        await evaluate(publisher, `(()=>{for(const [sel,val]of [['[data-screen-share-resolution]','${preset}'],['[data-screen-share-frame-rate]','${frameRate}'],['[data-screen-share-provider]','native'],['[data-screen-share-codec]','${codec}'],['[data-native-audio-mode]','none'],['[data-screen-share-bitrate]','${selectedBitrate}']]){const e=document.querySelector(sel);e.value=val;e.dispatchEvent(new Event('change',{bubbles:true}));}})()`);
+        assert.equal(await evaluate(publisher, `document.querySelector('[data-screen-share-bitrate]').value`), String(selectedBitrate));
         const group = realWgc ? 'window' : 'display';
         await wait(() => evaluate(publisher, `document.querySelector('[data-source-group="${group}"] img')?.naturalWidth>0`), 'authorized source preview');
         if (realWgc) assert.equal(await evaluate(publisher, `document.querySelectorAll('[data-native-source-key]').length`), 1, 'only owned window exposed');
@@ -91,7 +99,8 @@ export async function runNativePerformance({ open, evaluate, click, wait, send, 
         await new Promise(r => setTimeout(r, 3000));
         const samples = [await evaluate(viewer, '__perfRead()')];
         const cpuBefore = cpu(), began = Date.now();
-        for (let i = 0; i < 4; i++) {
+        const windows = process.argv.includes('--minute') ? 30 : 4;
+        for (let i = 0; i < windows; i++) {
             await new Promise(r => setTimeout(r, 2000));
             samples.push(await evaluate(viewer, '__perfRead()'));
         }
@@ -115,7 +124,7 @@ export async function runNativePerformance({ open, evaluate, click, wait, send, 
                 lost: bv.packetsLost - av.packetsLost, width: b.width, height: b.height, hidden: b.hidden };
         });
         const logBytes = ['client.log', 'client.log.1'].reduce((sum, n) => sum + (existsSync(join(logDir, n)) ? statSync(join(logDir, n)).size : 0), 0);
-        const retained = join(home, `${tag}-${preset}-logs`);
+        const retained = join(home, `${reportName}-logs`);
         mkdirSync(retained, { recursive: true });
         for (const name of ['client.log', 'client.log.1']) if (existsSync(join(logDir, name))) copyFileSync(join(logDir, name), join(retained, name));
         if (realWgc) assert.equal(realCaptureRows().length, 1, 'one WGC capture worker retained in filtered log');
@@ -127,20 +136,27 @@ export async function runNativePerformance({ open, evaluate, click, wait, send, 
             assert.equal(await evaluate(publisher, `__mediaStats().then(rows=>rows.some(r=>r.kind==='video'&&r.type==='outbound-rtp'&&r.framesEncoded>0))`), false,
                 'the publisher browser must not re-encode native AV1');
         }
-        const report = { tag, preset, codec, syntheticReplay: !realWgc, hardwareCaptureMeasured: realWgc, gpuAllowed: process.argv.includes('--gpu-receiver'),
+        const rows = logRows();
+        const mediaSamples = rows.filter(row => row.msg === 'media-sample');
+        const localByConnection = new Map(mediaSamples.map(row => [row.connectionId, row.local]));
+        const report = { tag, preset, frameRate, codec, selectedBitrate, syntheticReplay: !realWgc, hardwareCaptureMeasured: realWgc, gpuAllowed: process.argv.includes('--gpu-receiver'),
             fixtureLimit: realWgc ? 'owned D3D motion window; real WGC/MFT; headless receiver, not physical display or game; decoder implementation is in rawSamples' : 'prerecorded encoder ignores live bitrate controls; actual RTP bitrate is measured, not assumed from target',
             cpuSeconds, elapsed, appCpuCores: cpuSeconds / elapsed, retainedLogBytes: logBytes,
             captureWorkers: realWgc ? realCaptureRows().length : readFileSync(launches, 'utf8').trim().split(/\s+/).length,
             render, captureStates, realCapture: realWgc ? capture : null,
-            nativeEncoderSamples: realWgc ? logRows().filter(r => r.line?.startsWith('event=encoder-stats')).map(r => r.line) : [],
-            senderSamples: realWgc ? logRows().filter(r => r.msg === 'media-sample').map(r => ({ local: r.local, windowMs: r.windowMs, fps: r.fps, bitrateKbps: r.bitrateKbps, width: r.width, height: r.height, output: r.output })) : [],
+            nativeEncoderSamples: realWgc ? rows.filter(r => r.line?.startsWith('event=encoder-stats')).map(r => r.line) : [],
+            senderSamples: realWgc ? mediaSamples.map(r => ({ local: r.local, windowMs: r.windowMs, fps: r.fps, bitrateKbps: r.bitrateKbps, width: r.width, height: r.height, output: r.output })) : [],
+            probes: rows.filter(row => row.msg === 'send side bwe: probe finalized').map(row => ({
+                local: localByConnection.get(row.connectionId), time: row.time,
+                goal: row.probeClusterInfo?.Goal, paddingBytes: row.probeClusterInfo?.Result?.BytesProbe,
+            })),
             intervals, routes, rawSamples: samples, audioOutputMuted: true };
         await click(publisher, '[data-local-share-controls] [data-share-action="stop"]');
         await wait(() => capturePids().every(pid => !alive(pid)), 'performance capture worker cleanup');
         report.captureCleanupPassed = true;
         await wait(() => evaluate(publisher, `document.querySelector('#destroyPeer').dataset.sessionAction==='hangup'`), 'stop keeps voice');
-        writeFileSync(join(home, `${tag}-${preset}-p2p.json`), JSON.stringify(report, null, 2));
-        if (codec === 'av1') assert.ok(intervals.every(row => row.width === width && row.height === height && row.submittedFps >= 55),
+        writeFileSync(join(home, `${reportName}-p2p.json`), JSON.stringify(report, null, 2));
+        if (codec === 'av1') assert.ok(intervals.every(row => row.width === width && row.height === height && row.submittedFps >= frameRate * (55 / 60)),
             'native AV1 must sustain playback at the requested resolution');
         return report;
     } finally {

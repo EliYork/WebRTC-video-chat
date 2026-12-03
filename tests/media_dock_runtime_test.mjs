@@ -890,16 +890,19 @@ test('buttons, device selection, output volume and mute emit one adapter intent'
     assert.equal(stub.calls.get('leaveVoice').length, 1);
 });
 
-test('outside microphone choice is actionable while camera and sharing remain unavailable', async () => {
+test('microphone and camera preferences are actionable outside voice while sharing stays unavailable', async () => {
     const fixture=createFixture(),{runtimeApi}=loadApis(fixture),stub=createAdapterStub();
     stub.emit({actualVoiceJoined:false,desiredVoiceJoined:false,mediaControlsAvailable:false,
-        microphoneControlsAvailable:true,microphoneIntentOnly:true,microphoneEnabled:true});
+        microphoneControlsAvailable:true,microphoneIntentOnly:true,microphoneEnabled:true,
+        cameraIntentOnly:true,cameraIntent:false,cameraEnabled:false});
     const runtime=runtimeApi.createMediaDockRuntime({root:fixture.root,adapter:stub.adapter});runtime.init();
     assert.equal(fixture.refs.micButton.disabled,false);
-    assert.equal(fixture.refs.cameraButton.disabled,true);assert.equal(fixture.refs.screenButton.disabled,true);
+    assert.equal(fixture.refs.cameraButton.disabled,false);assert.equal(fixture.refs.screenButton.disabled,true);
     assert.match(fixture.refs.micButton.getAttribute('aria-label'),/加入/);
     fixture.refs.micButton.click();await flush();assert.equal(stub.calls.get('toggleMicrophone').length,1);
     stub.emit({microphoneEnabled:false});assert.equal(fixture.refs.micButton.getAttribute('aria-pressed'),'false');
+    fixture.refs.cameraButton.click();await flush();assert.equal(stub.calls.get('toggleCamera').length,1);
+    stub.emit({cameraIntent:true});assert.equal(fixture.refs.cameraButton.getAttribute('aria-pressed'),'true');
     runtime.destroy();
 });
 
@@ -992,7 +995,7 @@ test('screen options persist, rapid clicks start once, cancellation recovers, an
     assert.equal(stub.calls.get('startScreenShare').length, 1);
     assert.deepEqual(
         JSON.parse(JSON.stringify(stub.calls.get('startScreenShare')[0])),
-        [{ frameRate: 60, resolutionPreset: '1440p', mode: 'game', codecMode: 'auto', startBitrate: 'browser', provider: 'web', nativeSourceKey: '', nativeAudioMode: 'none', nativeAudioTargetKey: '', shareAudio: false, maxBitrate: 15000000 }]
+        [{ frameRate: 60, resolutionPreset: '1440p', mode: 'game', codecMode: 'auto', startBitrate: 'browser', provider: 'web', nativeSourceKey: '', nativeAudioMode: 'none', nativeAudioTargetKey: '', shareAudio: false, maxBitrate: null, routeMode: 'p2p' }]
     );
     assert.equal(fixture.refs.resolutionSelect.disabled, true);
     assert.equal(fixture.refs.frameRateSelect.disabled, true);

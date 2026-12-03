@@ -18,6 +18,8 @@ import time
 import urllib.request
 from urllib.parse import quote, unquote
 
+if not __debug__:
+    raise RuntimeError('Deployment validation requires Python assertions enabled')
 os.umask(0o077)
 os.environ['PATH'] = '/www/server/nodejs/v24.15.0/bin:' + os.environ['PATH']
 ROOT = pathlib.Path('/www/wwwroot/voice.eliyork.com')
@@ -29,10 +31,15 @@ FRONTEND = {
     'src/views/js/voice/voice-call-diagnostics.js': '/js/voice/voice-call-diagnostics.js',
     'src/views/js/shared/copy-link-ui.js': '/js/shared/copy-link-ui.js',
 }
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from xiaoyuyin_release import hold_site_lock
+
+site_lock = hold_site_lock(ROOT)
 mode, location = sys.argv[1:3]
 backup = pathlib.Path(location)
 assert backup.parent == pathlib.Path('/www/backup/voice-deploy')
-assert re.fullmatch(r'client-[0-9T-]+', backup.name)
+assert re.fullmatch(r'(?:client|xiaoyuyin-windows)-[0-9T-]+', backup.name)
 plan = json.loads((backup / 'plan.json').read_text())
 assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', plan['version'])
 installer = plan.get('installer', f'EliYork-Voice-Setup-{plan["version"]}-x64.exe')
@@ -59,6 +66,12 @@ def verify_feed(location):
     with (location / 'downloads/windows' / installer).open('rb') as binary:
         expected = base64.b64encode(hashlib.file_digest(binary, 'sha512').digest()).decode()
     assert fields['sha512'].strip("'\"") == expected, 'Feed installer SHA512 mismatch'
+    if 'beforeFeedHash' in plan:
+        entry = re.search(r'^files:[ \t]*\n  - url: ([^\n]+)\n    sha512: ([^\n]+)\n    size: ([0-9]+)\n', feed, re.M)
+        assert entry and len(re.findall(r'^  - url:', feed, re.M)) == 1, 'Unexpected updater file entries'
+        assert unquote(entry[1].strip("'\"")) == installer
+        assert entry[2].strip("'\"") == expected
+        assert int(entry[3]) == (location / 'downloads/windows' / installer).stat().st_size
 
 
 def wait_for_download(path):
@@ -100,9 +113,25 @@ def replace(source, destination):
 
 def rollback():
     snapshot = json.loads((backup / 'snapshot.json').read_text())
+    activation_manifest = backup / 'before' / 'activation-manifest.json'
+    if 'beforeFeedHash' in plan and not activation_manifest.exists():
+        return  # The coordinated activation never reached its first write.
+    checks = backup / 'backup-hashes.json'
+    if checks.is_file():
+        for name, expected in json.loads(checks.read_text()).items():
+            source = backup / 'before' / ('nginx.conf' if name == '@nginx' else name)
+            assert sha(source) == expected, 'Backup damaged: ' + name
+    if activation_manifest.exists():
+        assert sha(activation_manifest) == (backup / 'activation-manifest.sha256').read_text()
     for path, existed in snapshot.items():
+        if 'beforeFeedHash' in plan and path in downloads - {'downloads/windows/latest.yml'}:
+            # Keep immutable installers already resolved by existing updaters.
+            continue
         destination = NGINX if path == '@nginx' else ROOT / path
         source = backup / 'before' / ('nginx.conf' if path == '@nginx' else path)
+        if path == 'voice-build-manifest.json' and activation_manifest.exists():
+            source = activation_manifest
+            existed = True
         if existed:
             replace(source, destination)
         else:
@@ -114,13 +143,14 @@ def rollback():
 
 if mode == 'prepare':
     assert not (backup / 'snapshot.json').exists(), 'Backup already prepared'
-    manifest = json.loads((ROOT / 'voice-build-manifest.json').read_text())
+    manifest = json.loads((ROOT / 'voice-build-manifest.json').read_text()) if frontend else {}
     for path in frontend:
         assert sha(ROOT / path) == manifest['files'][path], f'Production drift: {path}'
     for path, digest in plan['files'].items():
         assert sha(backup / 'after' / path) == digest, f'Upload mismatch: {path}'
     verify_feed(backup / 'after')
     snapshot = {}
+    backup_hashes = {}
     for path in [*plan['files'], 'voice-build-manifest.json', '@nginx']:
         source = NGINX if path == '@nginx' else ROOT / path
         snapshot[path] = source.exists()
@@ -129,6 +159,7 @@ if mode == 'prepare':
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
             assert sha(source) == sha(target)
+            backup_hashes[path] = sha(target)
     for path in ['.env', 'data/chat-history.json']:
         if (ROOT / path).exists():
             target = backup / 'safety-snapshot' / path
@@ -136,7 +167,9 @@ if mode == 'prepare':
             shutil.copy2(ROOT / path, target)
     (backup / 'nginx-before.txt').write_bytes(run(BIN, '-T'))
     (backup / 'pm2-before.json').write_bytes(run('pm2', 'jlist'))
+    (backup / 'backup-hashes.json').write_text(json.dumps(backup_hashes))
     (backup / 'snapshot.json').write_text(json.dumps(snapshot, indent=2))
+    (backup / 'prepared.sha256').write_text(sha(backup / 'plan.json'))
     (backup / 'rollback.sh').write_text(f'#!/bin/sh\nexec python3 "{backup}/deploy.py" rollback "{backup}"\n')
     os.chmod(backup / 'rollback.sh', 0o700)
     print('Backup and staged SHA256 verified; no production changes:', backup)
@@ -144,8 +177,24 @@ elif mode == 'rollback':
     rollback()
 elif mode == 'activate':
     assert (backup / 'snapshot.json').exists()
+    if 'beforeFeedHash' in plan:
+        assert plan.get('kind') == 'release' and plan.get('dirty') is False
+        live_feed = ROOT / 'downloads/windows/latest.yml'
+        assert (sha(live_feed) if live_feed.is_file() else None) == plan['beforeFeedHash']
+        assert (backup / 'prepared.sha256').read_text() == sha(backup / 'plan.json')
     assert 'zone=perserver:' in pathlib.Path('/www/server/nginx/conf/nginx.conf').read_text()
     verify_feed(backup / 'after')
+    activation_manifest = backup / 'before' / 'activation-manifest.json'
+    # A coordinated release may have replaced Node or Go after this desktop
+    # candidate was staged. Compare PIDs across the desktop step itself.
+    process_baseline = backup / 'pm2-before.json'
+    if 'beforeFeedHash' in plan:
+        process_baseline = backup / 'pm2-before-desktop-activation.json'
+        process_baseline.write_bytes(run('pm2', 'jlist'))
+        pending_manifest = activation_manifest.with_suffix('.pending')
+        shutil.copy2(ROOT / 'voice-build-manifest.json', pending_manifest)
+        (backup / 'activation-manifest.sha256').write_text(sha(pending_manifest))
+        os.replace(pending_manifest, activation_manifest)
     try:
         # Stage the immutable files before reloading Nginx. The existing feed
         # continues to serve the previous version until both new URLs work.
@@ -153,7 +202,11 @@ elif mode == 'activate':
         for path in plan['files']:
             assert sha(backup / 'after' / path) == plan['files'][path]
             if path != feed_path:
-                replace(backup / 'after' / path, ROOT / path)
+                destination = ROOT / path
+                if 'beforeFeedHash' in plan and path in downloads and destination.exists():
+                    assert sha(destination) == plan['files'][path], 'Versioned download already has different bytes'
+                else:
+                    replace(backup / 'after' / path, destination)
         NGINX.write_text('''# Xiaoyuyin Windows downloads and legacy installer compatibility.
 location ^~ /downloads/windows/ {
     root /www/wwwroot/voice.eliyork.com;
@@ -194,7 +247,7 @@ location ^~ /downloads/windows/ {
         assert health['ok'] and health['mediaReady']
         for path, digest in plan['files'].items():
             assert sha(ROOT / path) == digest
-        before = json.loads((backup / 'pm2-before.json').read_text())
+        before = json.loads(process_baseline.read_text())
         after = json.loads(run('pm2', 'jlist'))
         assert {p['name']: p['pid'] for p in before} == {p['name']: p['pid'] for p in after}
         result = {'status': 'deployed', 'version': plan['version'], 'revision': plan['revision'],
@@ -204,7 +257,8 @@ location ^~ /downloads/windows/ {
         (backup / 'result.json').write_text(json.dumps(result, indent=2))
         print(json.dumps(result))
     except Exception:
-        rollback()
+        if os.getenv('XIAOYUYIN_COORDINATED') != '1':
+            rollback()
         raise
 else:
     raise ValueError(mode)

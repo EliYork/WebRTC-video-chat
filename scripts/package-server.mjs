@@ -13,7 +13,7 @@ const git = args => execFileSync('git', args, {
 const revision = git(['rev-parse', 'HEAD']).trim();
 const [mode = '--candidate', ...extra] = process.argv.slice(2);
 if (!['--candidate', '--release'].includes(mode) || extra.length) {
-    throw new Error('Usage: npm run package:piik:server -- [--candidate|--release]');
+    throw new Error('Usage: npm run package:server -- [--candidate|--release]');
 }
 const isDirty = () => Boolean(git(['status', '--porcelain', '--untracked-files=all']).trim());
 const dirty = isDirty();
@@ -90,7 +90,7 @@ if (kind === 'release' && (isDirty() || git(['rev-parse', 'HEAD']).trim() !== re
 }
 writeFileSync(join(stage, 'manifest.json'), JSON.stringify(manifest, null, 2));
 const { version } = JSON.parse(readFileSync(join(stage, 'package.json')));
-const archive = join(build, `晓语音-服务端-${version}-${stamp}.tar.gz`);
+const archive = join(build, `xiaoyuyin-server-${version}-${stamp}.tar.gz`);
 execFileSync(
     'tar.exe',
     ['-czf', archive, '-C', stage, ...files, 'manifest.json'],

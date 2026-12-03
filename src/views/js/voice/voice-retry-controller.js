@@ -134,9 +134,10 @@
             if (typeof task !== 'function') {
                 return Promise.resolve({ ok: false, reason: 'missing-task' });
             }
-            if (active) {
+            if (active && active.epoch === epoch) {
                 return active.promise;
             }
+            if (active) cancel('epoch-changed');
             // A new run starts a fresh recovery sequence: reset the attempt
             // counter so a previously exhausted task does not make manual
             // retries or network-recovery attempts fail immediately.

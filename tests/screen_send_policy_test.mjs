@@ -50,14 +50,14 @@ test('game mode preserves resolution and 60fps target, obeys shared P2P budget a
     assert.equal(f.params().degradationPreference, 'maintain-resolution');
     assert.equal(f.params().encodings[0].maxBitrate, 5500000);
 });
-test('screen policy applies 4K60 limits and restores prior settings for camera', async () => {
+test('screen policy leaves 4K60 bitrate uncapped and restores prior settings for camera', async () => {
     const f = fixture();
     await f.api.apply(f.pc);
     assert.equal(f.count(), 0);
     f.api.register(f.track, { frameRate: 60 });
     await f.api.apply(f.pc);
     assert.equal(f.track.contentHint, 'detail');
-    assert.equal(f.params().encodings[0].maxBitrate, 27000000);
+    assert.equal(Object.hasOwn(f.params().encodings[0], 'maxBitrate'), false);
     assert.equal(f.params().encodings[0].maxFramerate, 60);
     assert.equal(f.params().degradationPreference, 'maintain-resolution');
     f.sender.track = { kind: 'video' };
@@ -97,7 +97,7 @@ test('duplicate connection callbacks skip writes but changed parameters are repa
     f.params().encodings[0].maxBitrate = 1000000;
     await f.api.apply(f.pc);
     assert.equal(f.count(), 2);
-    assert.equal(f.params().encodings[0].maxBitrate, 27000000);
+    assert.equal(f.params().encodings[0].maxBitrate, undefined);
 });
 
 test('same playing stream is not rebound, paused playback and forced rebind still work', () => {
@@ -151,16 +151,16 @@ test('unsupported parameters fail safely and later retries can succeed', async (
     assert.equal(warnings, 1);
     f.sender.setParameters = original;
     await f.api.apply(f.pc);
-    assert.equal(f.params().encodings[0].maxBitrate, 27000000);
+    assert.equal(f.params().encodings[0].maxBitrate, undefined);
 });
-test('all capture sizes retain the detail budget at 15, 30 and 60 fps', async () => {
+test('all capture sizes leave bitrate uncapped at 15, 30 and 60 fps', async () => {
     for (const [width, height] of [[1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]]) {
         for (const frameRate of [15, 30, 60]) {
             const f = fixture();
             f.track.getSettings = () => ({ width, height });
             f.api.register(f.track, { frameRate });
             await f.api.apply(f.pc);
-            assert.equal(f.params().encodings[0].maxBitrate, 27000000);
+            assert.equal(f.params().encodings[0].maxBitrate, undefined);
             assert.equal(f.params().encodings[0].maxFramerate, frameRate);
             assert.equal(f.params().encodings[0].scaleResolutionDownBy, 1);
             assert.equal(f.params().degradationPreference, 'maintain-resolution');
@@ -193,7 +193,7 @@ test('readback detects ignored sender fields and later browser drift without exp
     f.sender.setParameters = async () => {}; // Browser accepts call but ignores values.
     await f.api.apply(f.pc);
     let result = f.api.getReadback(f.pc)[0];
-    assert.equal(result.请求.encodings[0].maxBitrate, 27000000);
+    assert.equal(result.请求.encodings[0].maxBitrate, null);
     assert.equal(result.实际接受.encodings[0].maxBitrate, 1234);
     assert.ok(result.不一致字段.includes('encodings[0].maxBitrate'));
     f.params().encodings[0].ssrc = 'secret';

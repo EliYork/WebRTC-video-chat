@@ -9,13 +9,14 @@ function fixture() {
     const timers = new Map(), handlers = {}, events = {};
     const root = { dataset: { roomBoot: 'pending' } };
     const message = { textContent: '' };
+    const progress = { max: 6, value: 0, hidden: false };
     const area = { inert: true, attributes: {}, setAttribute(key, value) { this.attributes[key] = value; } };
     const reload = { addEventListener(type, fn) { events[type] = fn; } };
     const stylesheet = { tagName: 'LINK', matches: (selector) => selector === 'link[data-room-startup-style]' };
     const window = {
         document: {
             documentElement: root,
-            querySelector: selector => selector === '[data-room-load-message]' ? message : reload,
+            querySelector: selector => selector === '[data-room-load-message]' ? message : selector === '[data-room-load-progress]' ? progress : reload,
             querySelectorAll: () => [area],
             addEventListener(type, fn) { handlers[type] = fn; },
         },
@@ -29,9 +30,23 @@ function fixture() {
         clock += ms;
         for (const [key, timer] of timers) if (timer.at <= clock) { timers.delete(key); timer.fn(); }
     };
-    return { window, root, message, area, tick, timers, handlers, events, stylesheet,
+    return { window, root, message, progress, area, tick, timers, handlers, events, stylesheet,
         loadStylesheet: () => handlers.load({ target: stylesheet }), reloads: () => reloads };
 }
+
+test('startup progress advances only for unique completed resources and finishes with usable controls', () => {
+    const f = fixture();
+    f.window.VoiceRoomBoot.paint();
+    f.tick(4000);
+    assert.equal(f.progress.value, 0);
+    for (let attempt = 0; attempt < 2; attempt++)
+        f.handlers.load({ target: { dataset: { roomStartup: 'signaling' } } });
+    assert.equal(f.progress.value, 1);
+    f.loadStylesheet();
+    f.window.VoiceRoomBoot.finish();
+    assert.equal(f.progress.value, 6);
+    assert.equal(f.area.inert, false);
+});
 
 test('slow startup stays loading, without classifying elapsed time as a failure', () => {
     const f = fixture();

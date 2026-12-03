@@ -22,8 +22,14 @@ const git = (...args) =>
         windowsHide: true,
     }).trim();
 const revision = git('rev-parse', 'HEAD');
+const formal = process.argv.includes('--release');
+function requireCleanSource() {
+    if (formal && (git('status', '--porcelain', '--untracked-files=all') || git('rev-parse', 'HEAD') !== revision))
+        throw Error('Formal Windows package requires an unchanged clean Git checkout');
+}
+requireCleanSource();
 const stamp = new Date().toISOString().replace(/[-:.]/g, '');
-const name = `${pkg.productName}-${pkg.version}-${stamp}-win-x64`;
+const name = `xiaoyuyin-windows-${pkg.version}-${stamp}-win-x64`;
 const installer = config.nsis.artifactName.replace('${version}', pkg.version);
 const output = join(directory, '.build', name);
 const hash = (path) =>
@@ -144,6 +150,7 @@ writeFileSync(
         2
     )
 );
+requireCleanSource();
 const release = join(root, 'release');
 mkdirSync(release, { recursive: true });
 const zip = join(release, `${name}.zip`);

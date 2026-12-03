@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import express from 'express';
 import helmet from 'helmet';
 import { randomUUID } from 'node:crypto';
@@ -38,7 +39,7 @@ import { createVoiceDiagnosticsRelay } from './utils/VoiceDiagnosticsRelay.js';
 import { readScreenSfuConfig } from './utils/ScreenSfuBudget.js';
 import { createScreenSfuService } from './utils/ScreenSfuService.js';
 import { createPiikMediaGateway } from './utils/PiikMediaGateway.js';
-import { createDesktopDownload } from './utils/DesktopDownload.js';
+import { createDesktopDownload, watchDesktopReleases } from './utils/DesktopDownload.js';
 import {
     bindSocketDisconnectLifecycle,
     removeOwnedPresenceMember,
@@ -333,13 +334,20 @@ const roomAssets = createRoomAssets(join(__dirname, 'views'));
 const piikAssets = join(__dirname, '../integrations/piik/.build');
 if (piikEnabled) roomAssets.piikClient = fs.readFileSync(join(piikAssets, 'client.js'));
 const roomAssetVersions = getRoomAssetVersions(roomAssets);
+const compressedRoomAssets = Object.fromEntries(Object.entries(roomAssets).map(([name, contents]) => [name,
+    brotliCompressSync(contents, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } }),
+]));
 const serveRoomAsset = (key, type) => (req, res) => {
     // Unversioned URLs and URLs from older pages still serve current bytes,
     // but must be revalidated so they cannot cache those bytes under an old hash.
     const cache = req.query.v === roomAssetVersions[key]
         ? 'public, max-age=31536000, immutable'
         : 'no-cache';
-    res.set('Cache-Control', cache).type(type).send(roomAssets[key]);
+    res.set('Cache-Control', cache).type(type).vary('Accept-Encoding');
+    if (req.acceptsEncodings('br', 'identity') === 'br') {
+        return res.set('Content-Encoding', 'br').send(compressedRoomAssets[key]);
+    }
+    return res.send(roomAssets[key]);
 };
 app.get('/js/room/boot-runtime.js', serveRoomAsset('runtime', 'js'));
 if (piikEnabled) {
@@ -364,21 +372,25 @@ app.get('/favicon.ico', (_, res) =>
 
 /** Routes */
 app.get('/', (_, res) => res.redirect('/room/lobby'));
-app.get('/download/windows', createDesktopDownload(join(__dirname, '../downloads/windows')));
+const desktopDownloadDirectory = join(__dirname, '../downloads/windows');
+app.get('/download/windows', createDesktopDownload(desktopDownloadDirectory));
+const desktopReleases = watchDesktopReleases(desktopDownloadDirectory, (version) => io.emit('desktop:release', version));
 
-app.get('/room/:channel', (req, res) => {
+app.get('/room/:channel', async (req, res) => {
     const channel = getChannel(req.params.channel);
 
     if (!channel) {
         return res.redirect('/room/lobby');
     }
 
+    const piikCapabilities = await piikMedia?.getCapabilities();
     res.render('room/index', {
         channels: CHANNELS,
         roomId: channel.slug,
         channelName: channel.name,
         roomAssetVersions,
         piikEnabled,
+        piikCapabilities,
         roomBootstrap: JSON.stringify({
             buildInfo: { webVersion, webRevision },
             screenMediaProvider: piikEnabled ? 'piik' : 'legacy',
@@ -665,6 +677,8 @@ const clearDisconnectedSocketOwners = (socket) => {
  */
 io.on('connection', (socket) => {
     socket.use(validateSocketPacket);
+    const desktopVersion = desktopReleases.version();
+    if (desktopVersion) socket.emit('desktop:release', desktopVersion);
     Log.info(`User with socket.id ${socket.id} has connected.`);
     socket.on('rtc:ice', acknowledge => {
         if (typeof acknowledge !== 'function') return;
@@ -807,6 +821,7 @@ const shutdown = async () => {
     shuttingDown = true;
     const deadline = setTimeout(() => process.exit(1), 8000);
     try {
+        desktopReleases.close();
         io.close();
         screenSfu.close();
         const [saved, diagnosticsSaved] = await Promise.all([chatHistoryStore.close(), voiceDiagnosticsHistory.close(), piikMedia?.close()]);

@@ -13,6 +13,7 @@ export async function runNativeScenario({
     port,
     work,
     screenshot,
+    sfuOnly = false,
 }) {
     const a = await open('lobby', { desktop: true }),
         b = await open(),
@@ -37,6 +38,7 @@ export async function runNativeScenario({
     const clipsPath = join(work, 'clips.json'),
         launches = join(work, 'capture-launches.txt');
     const operations = join(work, 'capture-operations.jsonl');
+    const rateControls = join(work, 'capture-rate-controls.txt');
     const windowGone = join(work, 'window-gone');
     const captureOperations = () => existsSync(operations) ? readFileSync(operations, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line)) : [];
     writeFileSync(clipsPath, JSON.stringify(clips));
@@ -72,6 +74,7 @@ export async function runNativeScenario({
                 PIIK_SYNTHETIC_CLIPS: clipsPath,
                 PIIK_SYNTHETIC_LAUNCHES: launches,
                 PIIK_SYNTHETIC_OPERATIONS: operations,
+                PIIK_SYNTHETIC_RATE_CONTROLS: rateControls,
                 PIIK_SYNTHETIC_WINDOW_GONE: windowGone,
             },
         }
@@ -239,8 +242,25 @@ export async function runNativeScenario({
             );
         }
         await start();
+        if (sfuOnly) {
+            await wait(() => decoded(b), 'native H.264 decoded through Piik SFU');
+            assert.equal(await evaluate(b, `__piikMessages.some(message => message.type === 'sfu-config')`), true);
+            assert.equal(await evaluate(a, `__pcs.some(pc => pc.getSenders().some(sender => sender.track?.kind === 'video'))`), false);
+            await click(a, '[data-local-share-controls] [data-share-action="stop"]');
+            await wait(async () => (await mediaRequest(b, { action: 'list' })).shares?.length === 0, 'native SFU publication stopped');
+            await wait(() => capturePids().length > 0 && capturePids().every(pid => !alive(pid)), 'native SFU capture worker cleaned up');
+            return { route: 'Piik SFU', codec: 'H.264', syntheticNativeInput: true, captureCleanupPassed: true };
+        }
+        await wait(() => existsSync(rateControls) && readFileSync(rateControls, 'utf8').split(/\r?\n/).length >= 3,
+            'the initial rate controls reach the capture worker');
+        assert.deepEqual(readFileSync(rateControls, 'utf8').split(/\r?\n/).slice(0, 2), ['B 0 750000', 'B 1 2550000'],
+            'the adaptive encoder starts within the initial network budget');
         await wait(() => decoded(b), 'native H264 in original viewer stage');
+        assert.ok(captureOperations().at(-1).outputs.some(output => output.bitrate === 50_000_000),
+            'the native capture receives its supported ceiling when no user cap is set');
         await wait(() => decoded(d), 'second native viewer');
+        assert.equal(await evaluate(a, `document.querySelector('#local-video.is-local-preview-hidden video')?.srcObject === null`),
+            true, 'native publishing starts with local preview hidden');
         await wait(() => evaluate(a, `VoiceShareDiagnostics.getCached(document.getElementById('local-video'))?.连接.some(c =>
             c.统计来源==='Piik 原生 edge-quality' && c.视频流.some(v=>v.编码==='video/H264' && v.原生输出帧率>0))`),
             'native H264 output statistics in original diagnostics');
@@ -411,6 +431,7 @@ export async function runNativeScenario({
             browserVideoSenders,
             received,
             checks: [
+                'adaptive encoder starts below the advertised maximum',
                 'real upstream BMP previews grouped as display and window',
                 'native source replacement preserves publication and retires old worker',
                 'quality update reaches capture worker with no extra viewer encoder',

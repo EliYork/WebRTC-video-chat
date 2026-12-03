@@ -5,7 +5,15 @@
     let failed = false;
     let applicationReady = false;
     let stylesheetLoaded = false;
+    const loaded = new Set();
     const timers = [];
+    const paintProgress = () => {
+        const progress = global.document.querySelector('[data-room-load-progress]');
+        if (progress) {
+            progress.value = ready ? progress.max : loaded.size;
+            progress.hidden = failed;
+        }
+    };
     const render = (state) => {
         root.dataset.roomBoot = state;
         global.document.querySelectorAll('#main, .workspace-topbar').forEach((node) => {
@@ -14,11 +22,13 @@
         });
         const message = global.document.querySelector('[data-room-load-message]');
         if (message) message.textContent = {
-            loading: '正在加载界面…',
+            pending: '正在加载界面…',
+            loading: loaded.size > 0 ? '正在准备房间…' : '正在加载界面…',
             slow: '加载比平时慢，仍在继续，请稍候…',
             stalled: '加载仍未完成，可以继续等待或重新加载。',
             fallback: '部分界面未能加载，可以重新加载试试。',
         }[state] || '';
+        paintProgress();
     };
     const finish = (state = 'ready') => {
         if (ready) return;
@@ -32,7 +42,7 @@
         timers.forEach((timer) => global.clearTimeout(timer));
         render(state);
     };
-    global.VoiceRoomBoot = { finish };
+    global.VoiceRoomBoot = { finish, paint: () => render(root.dataset.roomBoot) };
     const waiting = (state) => {
         if (!ready && !failed) render(state);
     };
@@ -46,8 +56,15 @@
     });
     const isStartupStylesheet = (target) => target?.matches?.('link[data-room-startup-style]');
     global.document.addEventListener('load', (event) => {
+        if (event.target?.matches?.('link[data-room-nonblocking-style]')) event.target.media = 'all';
+        const asset = event.target?.dataset?.roomStartup;
+        if (asset) {
+            loaded.add(asset);
+            paintProgress();
+        }
         if (!isStartupStylesheet(event.target)) return;
         stylesheetLoaded = true;
+        root.dataset.roomStyle = 'loaded';
         if (applicationReady) finish();
     }, true);
     global.addEventListener('error', (event) => {

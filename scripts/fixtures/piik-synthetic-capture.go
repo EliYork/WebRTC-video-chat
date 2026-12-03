@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -155,7 +156,14 @@ func run() error {
 	}
 	// Drain keyframe/rate controls; every loop has frequent IDRs. This fixture
 	// validates source reuse, not real encoder rate-control or throughput.
-	go func() { _, _ = io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
+	go func() {
+		if path := os.Getenv("PIIK_SYNTHETIC_RATE_CONTROLS"); path != "" {
+			drainRateControls(path)
+		} else {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+		}
+		os.Exit(0)
+	}()
 	ticker := time.NewTicker(time.Second / time.Duration(original.FPS))
 	defer ticker.Stop()
 	for index := 0; ; index++ {
@@ -171,6 +179,32 @@ func run() error {
 		}
 	}
 }
+
+func drainRateControls(path string) {
+	log, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return
+	}
+	defer log.Close()
+	var header [32]byte
+	for {
+		if _, err := io.ReadFull(os.Stdin, header[:]); err != nil {
+			return
+		}
+		size := binary.BigEndian.Uint32(header[28:32])
+		if size > 256 {
+			return
+		}
+		control := make([]byte, size)
+		if _, err := io.ReadFull(os.Stdin, control); err != nil {
+			return
+		}
+		if command := string(control); strings.HasPrefix(command, "B ") {
+			fmt.Fprintln(log, command)
+		}
+	}
+}
+
 func frame(kind byte, layer int, key bool, timestamp, duration uint64, width, height uint32, data []byte) error {
 	var header [32]byte
 	copy(header[:], "SMED")

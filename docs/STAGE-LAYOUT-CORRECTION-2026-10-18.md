@@ -42,4 +42,4 @@
 4. 4K/2K/1080p、Windows 显示缩放和浏览器缩放、窄窗口、手机横竖屏与触摸；检查底部图标、按钮间距、聊天侧栏、安全区及真实键盘弹出后的可用区域。
 5. 使用真实麦克风、耳机、摄像头和跨网络共享检查声音/画面与恢复；这些实际体验由用户最终验收。
 
-布局修改阶段未提交、未 Push、未部署、未打包。后续按用户授权重新运行 362 项测试及 P2P/SFU 浏览器回归并打包部署；未提交、未 Push、未打 Tag，未改版本或依赖。部署及回滚记录见 [DEPLOYMENT-2026-10-18-STAGE-CORRECTION.md](DEPLOYMENT-2026-10-18-STAGE-CORRECTION.md)。
+布局修改阶段未提交、未 Push、未部署、未打包。后续按用户授权重新运行 362 项测试及 P2P/SFU 浏览器回归并打包部署；未提交、未 Push、未打 Tag，未改版本或依赖。部署及回滚记录见 [../rubbish/docs/DEPLOYMENT-2026-10-18-STAGE-CORRECTION.md](../rubbish/docs/DEPLOYMENT-2026-10-18-STAGE-CORRECTION.md)。

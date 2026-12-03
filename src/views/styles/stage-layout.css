@@ -129,13 +129,12 @@ html[data-desktop-chrome] .workspace-download { display: none; }
 .stage-dock #buttons .media-dock-control-group > button {
     border: 1px solid transparent;
     border-radius: 8px;
-    background: var(--panel-soft);
+    background: var(--panel-warm);
     color: var(--text);
     box-shadow: none;
 }
-.stage-dock #buttons .media-dock-control-group > button:is([aria-pressed='true'], [aria-expanded='true']) { background: var(--accent-soft); }
-.stage-dock #buttons .media-dock-control-group > button.is-off { background: var(--panel-warm); color: var(--muted); }
-.stage-dock #buttons .media-dock-control-group > button:hover { border-color: var(--line); background: var(--accent-soft); }
+.stage-dock #buttons .media-dock-control-group > button.is-off { color: var(--muted); }
+.stage-dock #buttons .media-dock-control-group > button:is(:hover, [aria-expanded='true']) { border-color: var(--line); }
 .stage-dock #buttons .media-dock-action-button span { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .stage-dock #buttons :is(svg, i) { width: 20px; height: 20px; flex: 0 0 20px; font-size: 18px; line-height: 20px; }
 .stage-dock #buttons #copyRoomLink { width: 44px; flex: 0 0 44px; }

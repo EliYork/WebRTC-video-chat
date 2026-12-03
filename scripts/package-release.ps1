@@ -15,7 +15,7 @@ $package = Get-Content -LiteralPath (Join-Path $projectRoot 'package.json') -Raw
 $version = $package.version
 if ($version -notmatch '^[0-9A-Za-z.-]+$') { throw 'Invalid package version.' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-$archivePath = Join-Path $releaseRoot "webrtc-video-chat-$version-$stamp.zip"
+$archivePath = Join-Path $releaseRoot "xiaoyuyin-base-$version-$stamp.zip"
 
 # Explicit allowlist; never traverse the workspace root for packaging.
 $files = @()

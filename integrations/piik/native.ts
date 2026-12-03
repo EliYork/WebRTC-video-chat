@@ -2,6 +2,7 @@
 // capture ID is not a Piik room credential; Node alone authorizes publication.
 import { NativeClient } from './.deps/upstream/src/client/native/client';
 import { NativeMediaBridge } from './.deps/upstream/src/client/native/media-bridge';
+import { videoCaptureLimits } from './.deps/upstream/src/client/media/quality';
 import {
     defaultNativeCapturePath,
     nativeCaptureTargetKey,
@@ -163,7 +164,7 @@ export function createNativeCapture(
         .querySelector('[data-piik-native-refresh]')
         ?.addEventListener('click', () => {
             if (pickerVisible && provider?.value === 'native')
-                void picker.open();
+                void picker.open({ reuseConnection: true });
         });
     const syncPicker = () => {
         const native = provider?.value === 'native';
@@ -193,13 +194,14 @@ export function createNativeCapture(
         pickerVisible = false;
         picker.close();
     });
-    const profileFor = (options: any) => {
+    const profileFor = (options: any, nativeMedia: NativeClient['health']['nativeMedia']) => {
         const size = sizes[options.resolutionPreset];
         if (!size) throw new Error(resolutionMessage);
+        const ceiling = videoCaptureLimits(nativeMedia).maxVideoBitrate;
         return {
             resolution: { width: size[0], height: size[1] },
             maxFramerate: options.frameRate || 60,
-            maxBitrate: options.maxBitrate || 15000000,
+            maxBitrate: Math.min(options.maxBitrate || ceiling, ceiling),
             maxAudioBitrate: SCREEN_AUDIO_BITRATE,
             degradationPreference: 'maintain-resolution' as const,
         };
@@ -236,7 +238,7 @@ export function createNativeCapture(
                 ? '当前客户端或显卡没有可用的 AV1 硬件编码，请选择 H.264。'
                 : '未发现可用的 H.264 硬件编码器。');
             const audio = nativeAudioSelection(options, next, source);
-            const profile = profileFor(options);
+            const profile = profileFor(options, next.health.nativeMedia);
             const shareId = crypto.randomUUID();
             const bridge = new NativeMediaBridge(shareId, next, fail);
             const owner: any = {
@@ -323,7 +325,7 @@ export function createNativeCapture(
                 throw new Error('共享已结束，请重新开始');
             await authorize();
             if (active !== owner) throw new Error('共享已结束');
-            const nextProfile = profileFor(options);
+            const nextProfile = profileFor(options, owner.client.health.nativeMedia);
             const available = changeSource ? await owner.client.sources() : [];
             const source = changeSource
                 ? available.find(

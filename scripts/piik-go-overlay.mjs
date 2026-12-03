@@ -15,7 +15,7 @@ export function preparePiikGoOverlay(source, out) {
     mkdirSync(directory, { recursive: true });
     const replacements = new Map([
         [
-            'session.go',
+            'signal/session.go',
             [
                 ['"context"', '"context"\n\t"errors"'],
                 [
@@ -29,13 +29,48 @@ export function preparePiikGoOverlay(source, out) {
             ],
         ],
         [
-            'presence.go',
+            'signal/presence.go',
             [
                 [
                     '\ts.sendViewerPresence(disconnected.RoomID)\n\n\t// The registered pointer',
                     '\tif sess.explicitDeparture {\n\t\ts.clearViewerGrace(disconnected.RoomID, disconnected.PeerID)\n\t\tif s.store.RemoveDisconnectedViewer(disconnected.RoomID, disconnected.PeerID) {\n\t\t\ts.clearViewerEvidence(disconnected.RoomID, disconnected.PeerID)\n\t\t\ts.router.removeViewer(disconnected.RoomID, disconnected.PeerID)\n\t\t}\n\t\ts.sendViewerPresence(disconnected.RoomID)\n\t\treturn\n\t}\n\ts.sendViewerPresence(disconnected.RoomID)\n\n\t// The registered pointer',
                 ],
             ],
+        ],
+        [
+            'route/api.go',
+            [
+                ['QualityConvergenceEnabled bool', 'QualityConvergenceEnabled bool\n\t// PerViewerSfuQualityFallback permits a trial for one degraded host edge.\n\tPerViewerSfuQualityFallback bool'],
+                ['qualityConvergenceEnabled bool', 'qualityConvergenceEnabled bool\n\tperViewerSfuQualityFallback bool'],
+            ],
+        ],
+        [
+            'route/controller.go',
+            [['qualityConvergenceEnabled:       options.QualityConvergenceEnabled && !options.SfuOnly,',
+                'qualityConvergenceEnabled:       options.QualityConvergenceEnabled && !options.SfuOnly,\n\t\tperViewerSfuQualityFallback:     options.PerViewerSfuQualityFallback,']],
+        ],
+        [
+            'route/quality.go',
+            [
+                ['// buildQualityCandidates orders clear peers, remaining peers, SFU\n// (only under Host fanout relief), same-parent regeneration,',
+                    '// buildQualityCandidates orders clear peers, remaining peers, eligible SFU,\n// and same-parent regeneration,'],
+                ['if !(current.ParentPeerID == c.hostPeerID && c.hostFanoutNeedsSfuRelief(nowMs)) {',
+                    'if !c.qualitySfuFallbackAllowed(current, nowMs) {'],
+                ['(state == SenderQualityDegraded && c.hostFanoutNeedsSfuRelief(nowMs))',
+                    '(state == SenderQualityDegraded && c.qualitySfuFallbackAllowed(currentEdge, nowMs))'],
+                ['func (c *Controller) hostFanoutNeedsSfuRelief(nowMs int64) bool {',
+                    `func (c *Controller) qualitySfuFallbackAllowed(current *CommittedEdge, nowMs int64) bool {
+\treturn current.ParentPeerID == c.hostPeerID &&
+\t\t(c.perViewerSfuQualityFallback || c.hostFanoutNeedsSfuRelief(nowMs))
+}
+
+func (c *Controller) hostFanoutNeedsSfuRelief(nowMs int64) bool {`],
+            ],
+        ],
+        [
+            'signal/router.go',
+            [['QualityConvergenceEnabled: routePolicy != nil && routePolicy.TopologyOptimization,',
+                'QualityConvergenceEnabled: routePolicy != nil && routePolicy.TopologyOptimization,\n\t\tPerViewerSfuQualityFallback: routePolicy != nil && !routePolicy.PeerOnly && routePolicy.TopologyOptimization,']],
         ],
     ]);
     const Replace = {};
@@ -54,17 +89,18 @@ export function preparePiikGoOverlay(source, out) {
         Replace[original] = generated;
     }
     for (const [name, edits] of replacements) {
-        const original = join(source, 'internal/server/signal', name);
+        const original = join(source, 'internal/server', name);
         let text = readFileSync(original, 'utf8').replaceAll('\r\n', '\n');
         for (const [before, after] of edits) {
             if (text.split(before).length !== 2)
                 throw new Error(`Piik overlay context changed: ${name}`);
             text = text.replace(before, after);
         }
-        const generated = join(directory, name);
+        const generated = join(directory, name.split('/').at(-1));
         writeFileSync(generated, text);
         Replace[original] = generated;
     }
+    Replace[join(source, 'internal/server/route/platform_quality_test.go')] = resolve(import.meta.dirname, 'piik-route-quality_test.go');
     const logging = join(source, 'internal/diagnostics/logging.go');
     let text = readFileSync(logging, 'utf8').replaceAll('\r\n', '\n');
     const before = 'logr.FromSlogHandler(slog.Default().With("library", "livekit", "scope", scope).Handler())';

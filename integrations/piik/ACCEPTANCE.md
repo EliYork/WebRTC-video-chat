@@ -1,5 +1,7 @@
 # Windows + Android 实机验收
 
+本文用于 Piik 集成验收。正式部署及回滚使用 [晓语音统一部署指南](../../docs/DEPLOYMENT.md)。
+
 日期：2026-10-19。分支：`codex/piik-integration`。第二阶段独立回退提交：`bd1ad99`。本文只用于开发 worktree，不是生产部署说明。
 
 ## 0. 当前能验收什么

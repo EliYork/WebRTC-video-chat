@@ -3,12 +3,21 @@ import { spawn } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-export async function startPiikLocal() {
+import { createSocket } from 'node:dgram';
+export async function startPiikLocal({ sfuOnly = false, forwarding = sfuOnly } = {}) {
     const listener = createServer();
     listener.listen(0, '127.0.0.1');
     await once(listener, 'listening', { signal: AbortSignal.timeout(2000) });
     const port = listener.address().port;
     await new Promise((done) => listener.close(done));
+    let mediaPort;
+    if (forwarding) {
+        const udp = createSocket('udp4');
+        udp.bind(0, '127.0.0.1');
+        await once(udp, 'listening', { signal: AbortSignal.timeout(2000) });
+        mediaPort = udp.address().port;
+        await new Promise(resolve => udp.close(resolve));
+    }
     const baseURL = `http://127.0.0.1:${port}`;
     const directory = resolve(
         import.meta.dirname,
@@ -38,6 +47,7 @@ export async function startPiikLocal() {
                 ROOM_EMPTY_TIMEOUT_SECONDS: '60',
                 MAX_VIEWERS_PER_ROOM: '3',
                 ENDPOINT_MEDIA_COPY_CAPACITY: '3',
+                ...(forwarding ? { SFU_ONLY: String(sfuOnly), SFU_UDP_PORT: String(mediaPort), SFU_LISTEN_HOST: '127.0.0.1', SFU_PUBLIC_IP: '127.0.0.1', PIIK_DEBUG: 'route' } : {}),
             },
         }
     );
@@ -57,6 +67,7 @@ export async function startPiikLocal() {
             if ((await fetch(`${baseURL}/healthz`, { signal: AbortSignal.timeout(500) })).ok)
                 return {
                     baseURL,
+                    logs: () => log,
                     close: () => processHandle.kill(),
                     process: processHandle,
                 };

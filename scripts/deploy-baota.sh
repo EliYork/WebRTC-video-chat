@@ -45,8 +45,8 @@ NODE
 
 echo "Node: $("$NODE" -v)  npm: $("$NPM" -v)"
 echo "备份目录：$RUN_DIR"
-ZIP="$(find "$APP_DIR" -maxdepth 1 -type f -name 'webrtc-video-chat-*.zip' -printf '%f\n' | sort -V | tail -n 1)"
-[[ -n "$ZIP" ]] || { echo '没找到 webrtc-video-chat-*.zip'; exit 1; }
+ZIP="$(find "$APP_DIR" -maxdepth 1 -type f \( -name 'webrtc-video-chat-*.zip' -o -name 'xiaoyuyin-base-*.zip' \) -printf '%f\n' | sort -V | tail -n 1)"
+[[ -n "$ZIP" ]] || { echo '没找到基础服务 ZIP'; exit 1; }
 echo "部署包：$ZIP"
 # Read all entries before extraction; reject traversal, links, duplicates and secrets.
 python3 - "$APP_DIR/$ZIP" "$STAGE" <<'PY'

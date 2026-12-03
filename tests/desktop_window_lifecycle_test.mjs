@@ -7,6 +7,22 @@ import { join } from 'node:path';
 import { createWindowPreferences } from '../desktop/windows/window-preferences.cjs';
 import { createWindowLifecycle } from '../desktop/windows/window-lifecycle.cjs';
 
+test('update policy is opt-in and survives later changes to the window preference', (t) => {
+    const directory = mkdtempSync(join(tmpdir(), 'voice-update-mode-'));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const file = join(directory, 'preferences.json');
+    writeFileSync(file, '{"closeBehavior":"tray"}');
+    const prefs = createWindowPreferences(file);
+    assert.equal(prefs.getUpdateMode(), '');
+    prefs.setUpdateMode('on-exit');
+    prefs.setCloseBehavior('quit');
+    const reopened = createWindowPreferences(file);
+    assert.equal(reopened.getUpdateMode(), 'on-exit');
+    assert.equal(reopened.snapshot().closeBehavior, 'quit');
+    assert.throws(() => reopened.setUpdateMode('unexpected'));
+    assert.equal(createWindowPreferences(file).getUpdateMode(), 'on-exit');
+});
+
 function fixture({
     behavior = 'ask',
     failTray = false,

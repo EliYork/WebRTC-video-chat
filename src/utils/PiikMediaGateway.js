@@ -23,6 +23,15 @@ export function createPiikMediaGateway({
     const roomCredentialsSchema = protocol.createRoomResponseSchema
         .pick({ roomId: true, hostToken: true })
         .strip();
+    const getCapabilities = async () => {
+        try {
+            const response = await fetchImpl(new URL('/api/capabilities', url), {
+                signal: AbortSignal.timeout(750),
+            });
+            if (response.ok) return protocol.runtimeCapabilitiesSchema.parse(await response.json());
+        } catch { /* Sharing can still use direct mode if the capability probe fails. */ }
+        return { sfu: false, sfuOnly: false };
+    };
     const shares = new Map();
     const connections = new Map();
     const pending = new Map();
@@ -184,11 +193,7 @@ export function createPiikMediaGateway({
                               token: share.room.hostToken,
                               shareGeneration: share.id,
                               qualitySettings: share.quality,
-                              routePolicy: {
-                                  peerOnly: true,
-                                  topologyOptimization: false,
-                                  natPrediction: false,
-                              },
+                              routePolicy: share.routePolicy,
                           }
                         : { viewerGrant: share.grant }),
                 })
@@ -232,6 +237,9 @@ export function createPiikMediaGateway({
         'route-media-unavailable',
         'signaling-challenge',
     ]);
+    const forwardingCommands = new Set([
+        'sfu-signal', 'viewer-quality-evidence', 'sender-quality-evidence', 'sfu-publisher-quality-evidence',
+    ]);
     const request = async (socket, input) => {
         const authority = getVoiceOwner(socket);
         const owner = authority ? { ...authority } : undefined;
@@ -248,6 +256,9 @@ export function createPiikMediaGateway({
                 pending.get(socket)?.revision === revision
             )
                 throw new Error('already-publishing');
+            const routeMode = input.routeMode ?? 'p2p';
+            if (routeMode !== 'p2p' && routeMode !== 'auto') throw new Error('invalid-route-mode');
+            const routePolicy = { peerOnly: routeMode === 'p2p', topologyOptimization: routeMode === 'auto', natPrediction: false };
             const quality = protocol.qualitySettingsSchema.parse(input.quality);
             if (
                 quality.resolution.width > 8192 ||
@@ -258,6 +269,8 @@ export function createPiikMediaGateway({
                 throw new Error('quality-out-of-range');
             const reservation = { revision };
             const operation = (async () => {
+                if (routeMode === 'auto' && !(await getCapabilities()).sfu)
+                    throw new Error('服务器转发暂不可用，请选择仅 P2P');
                 const response = await fetchImpl(new URL('/api/rooms', url), {
                     method: 'POST',
                     headers: {
@@ -283,7 +296,7 @@ export function createPiikMediaGateway({
                     ) {
                         throw new Error('publish-cancelled');
                     }
-                    share = { id: randomUUID(), owner, socket, room, quality, grant };
+                    share = { id: randomUUID(), owner, socket, room, quality, grant, routePolicy };
                     shares.set(share.id, share);
                     const session = open(socket, share, 'host');
                     onSharing(socket, true, owner);
@@ -338,7 +351,9 @@ export function createPiikMediaGateway({
         const encoded = JSON.stringify(input.message);
         if (encoded.length > 128 * 1024) throw new Error('message-too-large');
         const message = protocol.decodeClientMessage(encoded);
-        if (!allowed.has(message.type)) throw new Error('media-command-denied');
+        if (!allowed.has(message.type) &&
+            (connection.share.routePolicy.peerOnly || !forwardingCommands.has(message.type)))
+            throw new Error('media-command-denied');
         if (
             connection.ws.readyState !== WebSocket.OPEN ||
             connection.ws.bufferedAmount > 256 * 1024
@@ -348,6 +363,7 @@ export function createPiikMediaGateway({
         return {};
     };
     return {
+        getCapabilities,
         cleanupSocket,
         snapshot,
         request,
