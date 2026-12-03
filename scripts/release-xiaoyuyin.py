@@ -246,6 +246,10 @@ def build(root, output, plan, baseline):
     command(root, NPM, 'ci', '--no-audit', '--no-fund')
     if plan['windows']:
         command(desktop, NPM, 'ci', '--no-audit', '--no-fund')
+    if plan['windows'] or ('web' in selected and BRAND_INPUTS.intersection(plan['changes']['web'])):
+        if not plan['windows']:
+            command(desktop, NPM, 'ci', '--no-audit', '--no-fund')
+        command(desktop, 'node', '-p', "require('electron')")
     if 'web' in selected:
         web_changes = set(plan['changes']['web'])
         if SFU_INPUTS & web_changes or 'package-lock.json' in web_changes:
