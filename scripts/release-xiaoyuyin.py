@@ -259,6 +259,8 @@ def build(root, output, plan, baseline):
         if BRAND_INPUTS & web_changes:
             electron = desktop / 'node_modules/electron/dist/electron.exe'
             verify_generated(root, 'browser and Windows icons', str(electron), 'scripts/build-brand-icons.cjs')
+    if selected & {'web', 'node'}:
+        command(root, NPM, 'run', 'build:piik', '--', '--web-only')
     if full or {'web', 'node'} <= selected:
         command(root, NPM, 'run', 'test:ci')
     elif selected & {'web', 'node'}:
