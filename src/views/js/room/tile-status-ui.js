@@ -22,6 +22,7 @@
         badge.title = label;
         badgeIcon.className = icon;
         badge.append(badgeIcon);
+        global.VoicePresenceViewModel?.renderMicIcon?.(badge, key);
 
         if (!compact || header) {
             badge.append(global.document.createTextNode(label));
@@ -41,13 +42,14 @@
 
     const renderTileHeader = (
         tile,
-        { avatarText = '', titleText = '', showNameLabel = true } = {}
+        { avatarImage, avatarText = '', titleText = '', showNameLabel = true } = {}
     ) => {
         const avatar = tile?.querySelector('.tile-avatar');
         const title = tile?.querySelector('.tile-title');
         const display = showNameLabel ? '' : 'none';
 
-        setText(avatar, avatarText);
+        if (avatarImage) global.VoicePresenceViewModel.renderAvatar(avatar, avatarImage, avatarText);
+        else setText(avatar, avatarText);
         setText(title, titleText);
 
         if (avatar) {

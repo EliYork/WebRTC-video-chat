@@ -67,3 +67,5 @@ ss -lntup
 TURN 默认关闭。配置使用生产 `.env` 及当前 `.env.example` 中的 `TURN_*` 设置。启用前验证短期凭据、容量配额和带宽，并通过独立实机验证受限网络。既有操作记录见 [历史发布记录](../rubbish/docs/RELEASE.md#可选-turn-中继)。
 
 相关文档包括 [生产架构](ARCHITECTURE.md)、[Windows 客户端](WINDOWS-CLIENT.md)、[实机验收](RELEASE-ACCEPTANCE.md) 和 [版本记录](RELEASE.md)。
+
+Windows 客户端打包前，在 `desktop/windows/release-history.json` 顶部填写与新客户端版本对应的实际改进。核对用户文案后走既有发布入口。打包会校验版本，并将本版说明写入更新源。

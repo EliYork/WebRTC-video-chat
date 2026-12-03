@@ -28,7 +28,7 @@
 
         return {
             key: 'speaking',
-            label: '开麦',
+            label: '麦克风已开启',
             icon: 'fas fa-microphone',
         };
     };
@@ -94,6 +94,7 @@
             isMuted: micStatus.key === 'muted',
             isScreenSharing: Boolean(member.screenSharing),
             isSpeaking: isSpeaking && micStatus.key === 'speaking',
+            avatarImage: member.avatarImage,
             name: `${member.senderName || 'Guest'}${isLocal ? '（我）' : ''}`,
             peerId: member.peerId,
             roomId: member.roomId,
@@ -105,6 +106,18 @@
     };
 
     global.VoicePresenceViewModel = {
+        renderAvatar(node, image, fallback) {
+            if (!node) return;
+            if (!image?.startsWith('data:image/jpeg;base64,')) { node.textContent = fallback; return; }
+            const picture = node.querySelector('img') || global.document.createElement('img');
+            if (picture.getAttribute('src') !== image) picture.src = image;
+            picture.alt = '';
+            if (picture.parentElement !== node) node.replaceChildren(picture);
+        },
+        renderMicIcon(node, key) {
+            const icon = { speaking: 'mic', muted: 'mic-off', 'no-mic': 'mic-off' }[key];
+            if (icon) global.VoiceMorphIconUI?.syncButtonIcon(node, icon, { animate: false });
+        },
         buildParticipantViewModel,
         getMemberMicStatus,
         getMemberStatusIcons,

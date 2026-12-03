@@ -10,6 +10,7 @@ module.exports = {
         'preload.cjs',
         'refresh.cjs',
         'about.cjs',
+        'release-history.json',
         'panels.cjs',
         'panel-preload.cjs',
         'panel-renderer.cjs',

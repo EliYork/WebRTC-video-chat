@@ -413,9 +413,9 @@ else {
                 return recoverNative();
             });
             ipcMain.handle('voice:update-toolbar-action', (event, action) => {
-                if (!allowedFrame(event) || !['check', 'download', 'install'].includes(action))
+                if (!allowedFrame(event) || action !== 'about')
                     throw Error('Update action denied');
-                return updates?.[action]();
+                void showAbout().catch(error => log(`about-error ${error.message}`));
             });
             ipcMain.handle('voice:release-notice', (event, version) => {
                 if (!allowedFrame(event)) throw Error('Update notice denied');

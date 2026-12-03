@@ -43,3 +43,19 @@ func TestManualNativeBitrateRetainsItsExistingBehavior(t *testing.T) {
 		t.Fatalf("manual encoder targets changed: %v", bitrates)
 	}
 }
+
+func TestAdaptiveStartupRefreshUsesConfirmedBudgetOnce(t *testing.T) {
+	source := Source{outputBitrates: []uint32{0, nativecapture.ScreenShareVideoBitrateLimit}}
+	_, initial := NativeAdaptiveStartupTargets()
+	plan := OutputPlan{Active: []bool{false, true}, Bitrates: []uint32{0, initial}}
+	source.refreshStartupReference(&plan)
+	if len(plan.RecoveryLayers) != 0 {
+		t.Fatal("requested an unfunded refresh")
+	}
+	plan.Bitrates[1] *= 2
+	source.refreshStartupReference(&plan)
+	source.refreshStartupReference(&plan)
+	if len(plan.RecoveryLayers) != 1 || plan.RecoveryLayers[0] != 1 {
+		t.Fatal(plan.RecoveryLayers)
+	}
+}

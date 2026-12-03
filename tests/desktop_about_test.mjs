@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAbout } from '../desktop/windows/about.cjs';
@@ -40,7 +41,7 @@ test('about exposes metadata and the same update service when explicitly opened'
     f.release();
     await pending;
     assert.deepEqual(f.calls, [{
-        info: { clientVersion: '0.1.8', webVersion: '1.0.6', origin: 'https://voice.eliyork.com', packaged: true },
+        info: { history: JSON.parse(readFileSync(new URL('../desktop/windows/release-history.json', import.meta.url))), clientVersion: '0.1.8', webVersion: '1.0.6', origin: 'https://voice.eliyork.com', packaged: true },
         updates: f.service,
     }]);
 });

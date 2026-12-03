@@ -61,6 +61,10 @@ function createRuntime({
     let local: any;
     let desired: { stream: MediaStream; options: any; codecPrimary?: BrowserVideoCodecPreference['primary'];
         webSize?: Pick<MediaTrackSettings, 'width' | 'height'> } | null = null;
+    let captureRoom: string | undefined;
+    let sharesVersion = 0;
+    let listTimer: number | undefined;
+    let networkTimer: number | undefined;
     let publicationVersion = 0;
     let remoteShares: any[] = [];
     const edges = new Map<string, any>();
@@ -128,6 +132,7 @@ function createRuntime({
     const dispose = (edge: any) => {
         if (!edge || edge.closed) return;
         edge.closed = true;
+        window.clearTimeout(edge.frameDeadline);
         if (watchers.get(edge.shareId) === edge) watchers.delete(edge.shareId);
         if (!edge.id) return;
         void edge.sfu?.disconnect();
@@ -158,6 +163,8 @@ function createRuntime({
     };
     const reset = () => {
         epoch++;
+        window.clearTimeout(listTimer);
+        window.clearTimeout(networkTimer);
         for (const edge of [...edges.values()]) dispose(edge);
         for (const shareId of watchRetries.keys()) clearWatchRetry(shareId);
         watchers.clear();
@@ -418,7 +425,10 @@ function createRuntime({
                         }),
                     onStream: (stream) => {
                         binding.stream = stream;
-                        if (edge.active === binding) emitStream(binding);
+                        if (edge.active === binding) {
+                            emitStream(binding);
+                            if (!binding.decoded && !edge.awaitingFrames) expectFrames(edge);
+                        }
                     },
                     onVideoTrackEnded: (connectionId) => {
                         if (edge.active !== binding || binding.connectionId !== connectionId ||
@@ -431,13 +441,24 @@ function createRuntime({
                     onFirstDecodedFrame: (connectionId) => {
                         if (watchers.get(edge.shareId) === edge && connectionId === binding.connectionId &&
                             (edge.pending === binding || edge.active === binding)) clearWatchRetry(edge.shareId);
-                        if (connectionId === binding.connectionId) binding.decoded = true;
+                        if (connectionId === binding.connectionId) {
+                            binding.decoded = true;
+                            if (edge.active === binding) {
+                                window.clearTimeout(edge.frameDeadline);
+                                edge.awaitingFrames = false;
+                            }
+                        }
                         return connectionId !== binding.connectionId || completePrepared(binding);
                     },
                     onUpdate: (snapshot) => {
                         observeDiagnostic(binding, snapshot);
                         binding.metrics = snapshot;
                         if (edge.active === binding) {
+                            if (['failed', 'disconnected'].includes(snapshot.connectionState) && !edge.awaitingFrames)
+                                expectFrames(edge);
+                            if (!edge.awaitingFrames && Number(snapshot.metrics.intervalPacketsReceived) > 0 &&
+                                snapshot.metrics.intervalFramesDecoded === 0 && binding.decoded) expectFrames(edge);
+                            verifyFrames(edge, snapshot.metrics);
                             edge.metrics = snapshot;
                             edge.evidence?.offer(snapshot, binding.revision, binding.decoded &&
                                 snapshot.connectionState === 'connected' && document.visibilityState === 'visible');
@@ -570,6 +591,7 @@ function createRuntime({
                 onSfuUpdate: (metrics, revision) => {
                     const binding = edge.activeSfu;
                     if (!binding || edge.closed || binding.revision !== revision) return;
+                    if (metrics) verifyFrames(edge, metrics);
                     edge.metrics = binding.metrics = metrics ? sfuSnapshot(metrics) : null;
                     if (!metrics) {
                         binding.available = false;
@@ -646,11 +668,36 @@ function createRuntime({
                 message.state === 'failed'
             ) {
                 reportFailure('watch', edge.sfu ? 'piik-no-media-path' : 'piik-no-direct-path');
-                onWarning?.(edge.sfu ? 'Piik 没有可用的共享路径' : 'Piik 没有可用的直连路径');
+                dispose(edge);
+                retryWatch(edge.shareId);
             }
         };
         edges.set(id, edge);
         return edge;
+    }
+    // A connected transport can still be delivering the last frame of the old path.
+    // Give a healthy handoff a fresh stats interval before requesting a restart.
+    function expectFrames(edge: any, attempt = 0) {
+        window.clearTimeout(edge.frameDeadline);
+        edge.awaitingFrames = true;
+        edge.proofAfter = performance.now();
+        edge.frameDeadline = window.setTimeout(() => {
+            if (edge.closed || watchers.get(edge.shareId) !== edge) return;
+            if (attempt < 2 && edge.active?.peer && !edge.activeSfu) {
+                edge.active.peer.requestRecovery(attempt > 0);
+                expectFrames(edge, attempt + 1);
+            } else {
+                dispose(edge);
+                retryWatch(edge.shareId);
+            }
+        }, attempt ? 6000 : 3500);
+    }
+    function verifyFrames(edge: any, metrics: ConnectionMetrics) {
+        if (!edge.awaitingFrames || !(Number(metrics.intervalFramesDecoded) > 0) ||
+            performance.now() - edge.proofAfter < Number(metrics.sampleWindowMs || 0)) return;
+        window.clearTimeout(edge.frameDeadline);
+        edge.awaitingFrames = false;
+        clearWatchRetry(edge.shareId);
     }
     function retryWatch(shareId: string) {
         if (!session || !socket?.connected || !remoteShares.some((share) => share.id === shareId && share.peerId !== session.peerId)) return;
@@ -708,8 +755,24 @@ function createRuntime({
     }
     return {
         attachSocket(next: any) {
+            if (socket === next) return;
+            const networkChanged = () => {
+                window.clearTimeout(networkTimer);
+                networkTimer = window.setTimeout(() => {
+                    if (!session || !socket?.connected) return;
+                    for (const shareId of watchRetries.keys()) clearWatchRetry(shareId);
+                    for (const edge of watchers.values()) {
+                        if (!edge.id || edge.closed) continue;
+                        expectFrames(edge);
+                    }
+                    void reconcile();
+                }, 350);
+            };
+            window.addEventListener?.('online', networkChanged);
+            (window.navigator as (Navigator & { connection?: EventTarget }) | undefined)?.connection?.addEventListener('change', networkChanged);
             socket = next;
             socket.on('piik:shares', (shares: any[]) => {
+                sharesVersion++;
                 remoteShares = shares;
                 void reconcile();
             });
@@ -757,11 +820,6 @@ function createRuntime({
             });
             socket.on('disconnect', () => {
                 reset();
-                if (nativeCapture.isActive()) {
-                    nativeCapture.stop();
-                    desired = null;
-                    onPublicationFailure?.();
-                }
             });
         },
         setSession(next: any) {
@@ -771,9 +829,8 @@ function createRuntime({
                 session?.voiceSessionGeneration === next.voiceSessionGeneration
             )
                 return;
-            // Native capture is authorized for this voice owner. A different
-            // owner/channel must start it explicitly rather than inherit it.
-            if (session && nativeCapture.isActive()) {
+            // A reconnect may replace the signaling owner within the same channel.
+            if (desired && captureRoom !== next.roomId) {
                 nativeCapture.stop();
                 desired = null;
                 onPublicationFailure?.();
@@ -781,18 +838,20 @@ function createRuntime({
             reset();
             session = next;
             const token = epoch;
-            void request({ action: 'list' })
-                .then((result) => {
-                    if (token === epoch) {
-                        remoteShares = result.shares;
-                        void reconcile();
-                    }
-                })
-                .catch((error) => {
-                    if (token !== epoch) return;
-                    reportFailure('session', 'piik-session-failed');
-                    onWarning?.('Piik 会话失败', error);
+            const refreshShares = (attempt = 0) => {
+                const before = sharesVersion;
+                void request({ action: 'list' }).then(result => {
+                    if (token !== epoch || before !== sharesVersion) return;
+                    remoteShares = result.shares;
+                    void reconcile();
+                }).catch(() => {
+                    if (token !== epoch || before !== sharesVersion || !socket?.connected) return;
+                    if (!attempt) reportFailure('session', 'piik-session-failed');
+                    listTimer = window.setTimeout(() => refreshShares(attempt + 1),
+                        WATCH_RETRY_DELAYS[Math.min(attempt, WATCH_RETRY_DELAYS.length - 1)]);
                 });
+            };
+            refreshShares();
             if (desired?.stream.getVideoTracks()[0]?.readyState === 'live') {
                 const recovering = this.publish(desired.stream, desired.options, desired.codecPrimary);
                 const version = publicationVersion;
@@ -811,6 +870,7 @@ function createRuntime({
             const captureSettings = track.getSettings();
             const settings = desired?.stream === stream && desired.options.resolutionPreset === options.resolutionPreset && desired.webSize
                 ? desired.webSize : captureSettings;
+            captureRoom = session?.roomId;
             desired = { stream, options, codecPrimary, webSize: { width: settings.width, height: settings.height } };
             const native = nativeCapture.get(stream);
             const quality = native?.profile || {
@@ -970,6 +1030,7 @@ function createRuntime({
                 };
             }),
         }),
+        awaitingFrames: (peerId: string) => [...watchers.values()].some(edge => edge.peerId === peerId && edge.awaitingFrames),
         getDiagnosticConnections: (peerId?: string) => {
             if (!peerId) {
                 const paths = [...(local?.peers.values() || [])].map((peer: HostMediaPeer, i: number) => ({

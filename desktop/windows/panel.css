@@ -340,13 +340,8 @@ dd {
     margin: 0 0 12px;
     font-size: 15px;
 }
-.update-preferences {
-    margin-top: 16px;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
-}
-.update-preferences p:empty { display: none; }
-:is(.window-preferences, .update-preferences) label {
+#update-preferences p:empty { display: none; }
+.window-preferences label {
     display: block;
     color: var(--muted);
     font-size: 12px;
@@ -471,3 +466,12 @@ input {
 }
 
 #update-detail:empty { display: none; }
+
+#about { height: calc(100dvh - 54px); margin: 4px 8px; overflow: auto; scrollbar-gutter: stable; padding: 12px 16px; }
+.update-card h1 { margin: 0; font-size: 20px; }
+.update-card .details { margin: 8px 0 16px; padding: 0; border: 0; }
+#download-size del { color: var(--muted); }
+#release-detail { white-space: pre-line; }
+#release-history summary { cursor: pointer; padding: 6px 0; }
+
+html:has(#about:not([hidden])), body:has(#about:not([hidden])) { height: 100%; overflow: hidden; }

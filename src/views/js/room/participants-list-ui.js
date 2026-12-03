@@ -8,7 +8,8 @@
     };
 
     const createStatusIcon = ({ key = '', label = '', icon = '' } = {}) => {
-        const status = global.document.createElement('span');
+        const status = global.document.createElement(key === 'screen' ? 'button' : 'span');
+        if (key === 'screen') { status.type = 'button'; label = '观看共享'; }
         const statusIcon = global.document.createElement('i');
 
         status.className = `member-status member-status-${key}`;
@@ -16,6 +17,7 @@
         status.setAttribute('aria-label', label);
         statusIcon.className = icon;
         status.append(statusIcon);
+        global.VoicePresenceViewModel?.renderMicIcon?.(status, key);
 
         return status;
     };
@@ -72,6 +74,7 @@
         statuses.className = 'channel-member-statuses';
 
         setText(avatar, Array.from((participant.name || 'Guest').trim())[0]?.toUpperCase() || 'G');
+        if (participant.avatarImage) global.VoicePresenceViewModel.renderAvatar(avatar, participant.avatarImage, avatar.textContent);
         setText(name, participant.name || 'Guest');
         (participant.statuses || []).forEach((status) => {
             statuses.append(createStatusIcon(status));

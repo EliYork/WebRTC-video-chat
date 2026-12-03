@@ -15,6 +15,9 @@ import config from './electron-builder.cjs';
 const directory = import.meta.dirname,
     root = resolve(directory, '../..');
 const pkg = JSON.parse(readFileSync(join(directory, 'package.json')));
+const history = JSON.parse(readFileSync(join(directory, 'release-history.json')));
+if (history[0]?.version !== pkg.version || !history[0]?.notes?.trim())
+    throw Error('请先为当前客户端版本填写实际更新内容');
 const git = (...args) =>
     execFileSync('git', args, {
         cwd: root,
@@ -48,6 +51,7 @@ await build({
     publish: 'never',
     config: {
         ...config,
+        releaseInfo: { releaseNotes: history[0].notes },
         directories: { output },
         electronDist: join(directory, 'node_modules/electron/dist'),
         afterPack: async ({ appOutDir }) => {

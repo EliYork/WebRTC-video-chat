@@ -43,16 +43,19 @@ test('voice uses member cards, shares choose one stable focus and last end retur
     assert.equal(f.runtime.snapshot().mode, 'voice');
     assert.deepEqual(f.members.children, [a, b]);
     f.state.get('a').screenSharing = true; f.runtime.sync();
-    assert.equal(f.runtime.snapshot().selectedId, 'a');
+    assert.equal(f.runtime.snapshot().selectedId, undefined);
+    f.runtime.focusShare('a');
     assert.equal(f.stage.children.length, 1);
     assert.equal(f.members.children.length, 2, 'focused sharer remains in the member list');
     f.state.get('b').screenSharing = true; f.runtime.sync();
     assert.equal(f.runtime.snapshot().selectedId, 'a', 'new share cannot steal focus');
-    f.sources.children[1].click();
+    assert.equal(f.sources.children.length, 0);
+    f.runtime.focusShare('b');
     assert.equal(f.runtime.snapshot().selectedId, 'b');
     f.runtime.sync(); assert.equal(f.runtime.snapshot().selectedId, 'b');
     f.state.get('b').screenSharing = false; f.runtime.sync();
-    assert.equal(f.runtime.snapshot().selectedId, 'a');
+    assert.equal(f.runtime.snapshot().selectedId, undefined);
+    f.runtime.focusShare('a');
     assert.equal(b.parentElement, f.members);
     f.state.get('a').screenSharing = false; f.runtime.sync();
     assert.equal(f.runtime.snapshot().mode, 'voice'); assert.equal(f.runtime.snapshot().selectedId, undefined);
@@ -67,7 +70,6 @@ test('layout and chat changes preserve exact players, streams, per-sharer route 
     const route = f.document.createElement('button'); route.getPreference = () => preferences;
     a.querySelector('.tile-header-actions').append(route);
     f.runtime.sync(); const initialPlays = videoA.playCount;
-    const selector = f.sources.children[0];
     for (let i = 0; i < 10; i++) {
         f.runtime.init(); f.runtime.setChatOpen(false); f.runtime.focusShare('b');
         f.runtime.setChatOpen(true); f.runtime.syncViewport(); f.runtime.sync();
@@ -76,7 +78,7 @@ test('layout and chat changes preserve exact players, streams, per-sharer route 
     assert.equal(videoA.playCount, initialPlays, 'focus and resize never reattach or replay');
     assert.equal(route.getPreference(), preferences); assert.equal(preferences.mode, 'p2p');
     assert.equal(f.stage.children.length, 2); assert.equal(b.parentElement, f.stage);
-    assert.equal(f.sources.children[0], selector);
+    assert.equal(f.sources.children.length, 0);
     assert.equal(f.document.getElementById('stageChatToggle').listeners.get('click').size, 1);
     assert.equal(a.querySelectorAll('video, audio').length, 1);
     assert.equal(f.members.querySelectorAll('video, audio').length, 0, 'share member proxies never duplicate the share player');
@@ -189,7 +191,7 @@ test('room changes discard the previous panel offset; clearing unread alone keep
 });
 
 test('mobile stage, chat and channels are exclusive and retain the actual video and draft', () => {
-    const f = fixture(390); const tile = f.add('a', true); f.runtime.sync();
+    const f = fixture(390); const tile = f.add('a', true); f.runtime.sync(); f.runtime.focusShare('a');
     const video = tile.querySelector('video'); const stream = video.srcObject;
     const get = (id) => f.document.getElementById(id);
     const draft = get('chatInput'); draft.value = 'mobile draft';

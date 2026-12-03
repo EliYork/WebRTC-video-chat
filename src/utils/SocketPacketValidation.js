@@ -12,6 +12,8 @@ const fieldsByEvent = {
         hasMic: 'boolean',
         micPermissionDenied: 'boolean',
         muted: 'boolean',
+        outputMuted: 'boolean',
+        avatarImage: 'string',
         cameraOn: 'boolean',
     },
     'presence:update': {
@@ -19,6 +21,8 @@ const fieldsByEvent = {
         hasMic: 'boolean',
         micPermissionDenied: 'boolean',
         muted: 'boolean',
+        outputMuted: 'boolean',
+        avatarImage: 'string',
         cameraOn: 'boolean',
     },
     'cursor:move': {
@@ -53,6 +57,8 @@ export const validateSocketPacket = (packet, next) => {
                         (type !== 'number' || Number.isFinite(payload[key])))
             );
         }
+        if (valid && fields.avatarImage && payload.avatarImage)
+            valid = payload.avatarImage.length <= 8192 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(payload.avatarImage);
         valid &&=
             acknowledge === undefined || typeof acknowledge === 'function';
         if (valid && event === 'chat:join' && payload.joinRequestId !== undefined)

@@ -379,3 +379,60 @@ html[data-desktop-chrome] .workspace-download { display: none; }
         aspect-ratio: 16 / 9;
     }
 }
+
+.stage-layout .members-heading, .stage-layout #share-sources { display: none; }
+#main.stage-layout[data-stage-mode='sharing'][data-viewport-mode='wide'] {
+    grid-template-rows: minmax(0, 1fr); grid-template-areas: 'nav stage chat';
+}
+#main.stage-layout[data-stage-mode='sharing'][data-viewport-mode='wide'].stage-chat-closed { grid-template-areas: 'nav stage'; }
+#main.stage-layout[data-stage-mode='sharing'][data-mobile-panel='stage'][data-viewport-mode='compact'] {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: 'stage' 'dock';
+}
+.stage-layout[data-stage-mode='sharing'] .stage-members { display: none; }
+.stage-layout .channel-member.is-watching { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent-strong); }
+.channel-member .member-status-screen { cursor: pointer; padding: 4px; border: 0; color: var(--accent-strong); background: transparent; }
+.channel-member .channel-member-name, #member-cards .tile-title, #video-grid .tile-title {
+    white-space: normal; overflow-wrap: anywhere; text-overflow: clip;
+}
+#member-cards .member-card.is-audio-only { aspect-ratio: auto; min-height: 64px; height: auto; align-self: start; }
+#member-cards .member-card.is-audio-only .tile-body, #member-cards .member-card.is-audio-only .tile-footer { display: none; }
+#member-cards .member-card.is-audio-only .tile-avatar { display: grid; }
+#member-cards .member-card.is-audio-only .tile-header { height: auto; min-height: 64px; }
+#member-cards { align-content: start; }
+.room-stage:has(.is-stage-focus.is-local-preview-hidden) #canvas { flex: 0 0 92px; }
+#video-grid > .is-stage-focus.is-local-preview-hidden .tile-body { display: none; }
+.member-status .morph-icon, .tile-badges .morph-icon, .tile-overlay .morph-icon { width: 1.2em; height: 1.2em; vertical-align: middle; }
+
+:is(.local-avatar, .channel-member-avatar, .tile-avatar) img { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+#chooseAvatar { padding: 0; cursor: pointer; }
+
+.share-stage-header:has(#leaveStream) { display: flex; }
+#leaveStream { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--panel); color: var(--text); cursor: pointer; }
+.room-stage:has(#local-video.is-stage-focus) #leaveStream { display: none; }
+#member-cards .member-card .tile-header .tile-badges, #video-grid .tile-badges { display: flex; flex-wrap: wrap; }
+#video-grid .tile-header-status { font-size: 0; gap: 0; }
+#video-grid .tile-header-status :is(svg,i) { width: 16px; height: 16px; font-size: 14px; }
+.channel-member .member-status-screen { min-width: 24px; min-height: 24px; }
+@media (pointer: coarse) { .channel-member .member-status-screen { min-width: 40px; min-height: 40px; } }
+
+/* Keep the channel visible beneath the owner's compact hidden-preview controls. */
+#main[data-viewport-mode='wide']:has(#local-video.is-stage-focus.is-local-preview-hidden) {
+    grid-template-rows: auto minmax(0,1fr);
+    grid-template-areas: 'nav stage chat' 'nav members chat';
+}
+#main.stage-chat-closed[data-viewport-mode='wide']:has(#local-video.is-stage-focus.is-local-preview-hidden) {
+    grid-template-areas: 'nav stage' 'nav members';
+}
+#main[data-viewport-mode='compact'][data-mobile-panel='stage']:has(#local-video.is-stage-focus.is-local-preview-hidden) {
+    grid-template-rows: auto minmax(0,1fr) auto;
+    grid-template-areas: 'stage' 'members' 'dock';
+}
+#main:has(#local-video.is-stage-focus.is-local-preview-hidden):not([data-mobile-panel='channels']) .stage-members {
+    display: flex; align-self: stretch; height: auto;
+}
+#main[data-viewport-mode='compact'][data-mobile-panel='chat'] .stage-members { display: none; }
+#main:has(#local-video.is-stage-focus.is-local-preview-hidden) #member-cards {
+    display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); grid-auto-rows: max-content;
+    align-content: start; overflow: auto;
+}
+#main:has(#local-video.is-stage-focus.is-local-preview-hidden) #member-cards .member-card { width: 100%; max-width: none; height: auto; }

@@ -246,6 +246,24 @@ export async function runNativeScenario({
             await wait(() => decoded(b), 'native H.264 decoded through Piik SFU');
             assert.equal(await evaluate(b, `__piikMessages.some(message => message.type === 'sfu-config')`), true);
             assert.equal(await evaluate(a, `__pcs.some(pc => pc.getSenders().some(sender => sender.track?.kind === 'video'))`), false);
+            const remoteWatch = '.channel-member:not(.is-local) .member-status-screen';
+            await wait(() => evaluate(b, `!!document.querySelector('${remoteWatch}')`), 'native watch control');
+            await click(b, remoteWatch);
+            const publication = (await mediaRequest(b, { action: 'list' })).shares[0].id;
+            const workers = capturePids().filter(alive);
+            await evaluate(a, 'void __socket.io.engine.close()');
+            await wait(async () => {
+                const shares = (await mediaRequest(b, { action: 'list' })).shares;
+                return shares?.length === 1 && shares[0].id !== publication;
+            }, 'native publisher republishes after signaling reconnect');
+            await wait(() => evaluate(b, `(async () => {
+                const video = document.querySelector('#video-grid .is-stage-focus video');
+                if (!video?.videoWidth) return false;
+                const before = video.getVideoPlaybackQuality().totalVideoFrames;
+                await new Promise(resolve => setTimeout(resolve, 150));
+                return video.isConnected && video.getVideoPlaybackQuality().totalVideoFrames > before;
+            })()`), 'selected native stream presents fresh frames');
+            assert.deepEqual(capturePids().filter(alive), workers, 'reconnection reuses the capture worker');
             await click(a, '[data-local-share-controls] [data-share-action="stop"]');
             await wait(async () => (await mediaRequest(b, { action: 'list' })).shares?.length === 0, 'native SFU publication stopped');
             await wait(() => capturePids().length > 0 && capturePids().every(pid => !alive(pid)), 'native SFU capture worker cleaned up');

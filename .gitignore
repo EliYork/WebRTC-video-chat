@@ -9,6 +9,7 @@ cert
 # Agent tooling artifacts
 .reasonix/
 reasonix.toml
+.workbuddy/
 
 # Local release archives
 release/*.zip

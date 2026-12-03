@@ -102,7 +102,8 @@
                 <div id="buttons" class="hidden media-dock" aria-label="通话控制">
                     <div class="media-dock-header">
                         <div class="local-user-header media-dock-user">
-                            <div class="local-avatar" aria-hidden="true">♡</div>
+                            <button type="button" class="local-avatar" id="chooseAvatar" aria-label="更换头像" title="更换头像">♡</button>
+                            <input type="file" accept="image/png,image/jpeg,image/webp" id="avatarFile" hidden>
                             <input id="localUserName" class="local-user-name" type="text" value="Guest" maxlength="32" autocomplete="nickname" aria-label="昵称" title="点击修改昵称" />
                         </div>
                         <span class="media-dock-timer">
@@ -215,7 +216,7 @@
         </footer>
         </div>
         <main class="room-stage" aria-label="屏幕共享舞台">
-            <header class="share-stage-header"><nav id="share-sources" aria-label="选择共享源"></nav>
+            <header class="share-stage-header"><button id="leaveStream" type="button">结束观看</button>
                 <div class="local-share-controls" data-local-share-controls hidden><span data-local-share-state role="status">正在共享</span>
                     <button type="button" data-share-action="source"><i class="fas fa-exchange-alt" aria-hidden="true"></i>换画面</button>
                     <button type="button" data-share-action="quality"><i class="fas fa-sliders-h" aria-hidden="true"></i>画质</button>
@@ -229,7 +230,7 @@
             <div id="members-empty" class="members-empty" role="status">
                 <div class="stage-welcome-mark" aria-hidden="true">◖◗</div>
                 <h1 id="stageWelcomeTitle">加入语音，一起待一会儿</h1>
-                <p id="stageWelcomeDetail">加入后，成员头像与摄像头会显示在中央；共享屏幕时自动切换到观看舞台。</p>
+                <p id="stageWelcomeDetail">加入后可以语音聊天，也可以从成员列表选择直播。</p>
                 <button id="stageJoinVoice" type="button">加入语音</button>
             </div>
             <div id="member-cards" role="list" aria-label="成员卡片"></div>

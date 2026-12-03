@@ -3,9 +3,10 @@
 
     // Presentation only. The existing tiles continue to own their players,
     // diagnostics, route dialogs and independent audio controls.
-    const createRuntime = ({ root, stage, members, sources, chat, chatView = global.VoiceChatMessageUI, getTiles, getMember, getCameraStream = () => null, getChannelState = () => ({}), onJoin, onVolume } = {}) => {
+    const createRuntime = ({ root, stage, members, chat, chatView = global.VoiceChatMessageUI, getTiles, getMember, getCameraStream = () => null, getChannelState = () => ({}), onJoin, onVolume, onWatchChange } = {}) => {
         const proxies = new Map();
-        const choices = new Map();
+        let preferredId;
+        let selectedRoom;
         const speaking = new Map();
         const cameraPreviews = new Map();
         const bindings = [];
@@ -111,7 +112,7 @@
             }
         };
         const renderControls = () => {
-            const sharing = activeShares.length > 0;
+            const sharing = Boolean(selectedId);
             root.dataset.stageMode = sharing ? 'sharing' : 'voice';
             root.dataset.viewportMode = compact ? 'compact' : 'wide';
             root.classList.toggle('stage-chat-closed', !chatOpen);
@@ -176,7 +177,7 @@
             const title = byId('stageWelcomeTitle');
             if (title) title.textContent = joined ? '已加入，等待伙伴到来' : pending ? '正在加入语音…' : state.memberCount > 0 ? `${state.memberCount} 位伙伴在频道里` : state.memberCount === 0 ? '频道还很安静，来做第一个吧' : '加入语音，一起待一会儿';
             const detail = byId('stageWelcomeDetail');
-            if (detail) detail.textContent = joined ? '成员头像与摄像头将在这里显示。' : pending ? '正在连接，请稍候。' : state.memberCount > 0 ? '加入后即可聊天、观看摄像头与屏幕共享。' : '加入后，成员头像与摄像头会显示在中央；共享屏幕时自动切换到观看舞台。';
+            if (detail) detail.textContent = joined ? '成员头像与摄像头将在这里显示。' : pending ? '正在连接，请稍候。' : state.memberCount > 0 ? '加入后即可聊天、观看摄像头与屏幕共享。' : '加入后可以语音聊天，也可以从成员列表选择直播。';
             const join = byId('stageJoinVoice');
             if (join) { join.hidden = joined; join.disabled = pending; join.textContent = pending ? '正在加入…' : '加入语音'; }
         };
@@ -202,16 +203,27 @@
             setChatOpen(false);
             setChannelsOpen(false);
         };
-        const focusShare = (id) => {
-            if (!activeShares.some((tile) => tile.id === id)) return false;
+        const displayShare = (id) => {
+            const changed = selectedId !== id;
             selectedId = id;
-            activeShares.forEach((tile) => {
-                const active = tile.id === selectedId;
+            for (const tile of activeShares) {
+                const active = tile.id === id;
                 tile.classList.toggle('is-stage-focus', active);
                 tile.inert = !active;
                 tile.setAttribute('aria-hidden', String(!active));
-                choices.get(tile.id)?.setAttribute('aria-pressed', String(active));
-            });
+            }
+            for (const row of root.querySelectorAll?.('.channel-member') || []) {
+                const active = Boolean(id && (row.dataset.peerId === id || (id === 'local-video' && row.classList.contains('is-local'))));
+                row.classList.toggle('is-watching', active);
+                row.querySelector('.member-status-screen')?.setAttribute('aria-pressed', String(active));
+            }
+            if (changed) onWatchChange?.(id);
+            renderControls();
+        };
+        const focusShare = (id) => {
+            if (!activeShares.some(tile => tile.id === id)) return false;
+            preferredId = id;
+            displayShare(id);
             return true;
         };
         const setSpeaking = (id, active) => {
@@ -274,6 +286,7 @@
             }
             proxy.querySelector('.voice-placeholder').hidden = Boolean(track);
             global.VoiceTileStatusUI.renderTileStatus(proxy, {
+                avatarImage: member.avatarImage,
                 avatarText: global.VoiceVideoTileStructureUI.createTileAvatarText(name),
                 titleText: tile.id === 'local-video' ? `${name}（我）` : name,
                 hasVideo: Boolean(track),
@@ -292,9 +305,6 @@
             for (const [id, proxy] of proxies) {
                 if (!shareIds.has(id)) { releaseCameraPreview(id); proxy.remove(); proxies.delete(id); }
             }
-            for (const [id, choice] of choices) {
-                if (!shareIds.has(id)) { choice.remove(); choices.delete(id); }
-            }
             for (const id of speaking.keys()) if (!liveIds.has(id)) speaking.delete(id);
             tiles.forEach((tile) => {
                 const member = getMember(tile);
@@ -306,15 +316,6 @@
                     place(tile, stage);
                     const proxy = ensureProxy(tile, member);
                     place(proxy, members);
-                    let choice = choices.get(tile.id);
-                    if (!choice) {
-                        choice = button('', 'share-source-choice');
-                        choice.addEventListener('click', () => focusShare(tile.id));
-                        choices.set(tile.id, choice);
-                        sources.append(choice);
-                    }
-                    choice.textContent = tile.id === 'local-video' ? '我的屏幕' : (member.senderName || 'Guest');
-                    choice.setAttribute('aria-label', `观看 ${member.senderName || 'Guest'} 的共享`);
                 } else {
                     if (tile.classList.contains('is-stage-focus')) global.VoiceFullscreenControls?.exitTileFullscreen(tile);
                     tile.classList.remove('is-stage-focus');
@@ -323,14 +324,19 @@
                     place(tile, members);
                 }
             });
-            if (!shareIds.has(selectedId)) selectedId = activeShares[0]?.id;
-            if (selectedId) focusShare(selectedId);
-            renderControls();
+            const room = getChannelState().roomId;
+            if (selectedRoom !== room) preferredId = undefined;
+            selectedRoom = room;
+            displayShare(shareIds.has(preferredId) ? preferredId : shareIds.has('local-video') ? 'local-video' : undefined);
             renderChannelState(tiles);
         };
         const init = () => {
             if (initialized || disposed) return;
             initialized = true;
+            bind(byId('leaveStream'), 'click', () => {
+                preferredId = undefined;
+                displayShare(activeShares.some(tile => tile.id === 'local-video') ? 'local-video' : undefined);
+            });
             bind(byId('stageChatToggle'), 'click', () => { syncViewport(); setChatOpen(!chatOpen); });
             bind(byId('stageChannelsToggle'), 'click', () => { syncViewport(); setChannelsOpen(!channelsOpen); });
             bind(byId('stageStageToggle'), 'click', showStage);
@@ -354,7 +360,16 @@
                 if (messages) messages.scrollTop = messages.scrollHeight;
                 resetUnread();
             });
-            bind(root.querySelector('.sidebar-channel-tree'), 'click', (event) => {
+            const tree = root.querySelector('.sidebar-channel-tree');
+            const watchMember = (event) => {
+                const row = event.target.closest('.channel-member');
+                if (!row) return;
+                const id = row.classList.contains('is-local') ? 'local-video' : row.dataset.peerId;
+                if (focusShare(id) && compact) showStage();
+            };
+            bind(tree, 'dblclick', watchMember);
+            bind(tree, 'click', (event) => {
+                if (event.target.closest('.member-status-screen')) watchMember(event);
                 if (event.target.closest('a')) setChannelsOpen(false);
             });
             sync();
@@ -364,7 +379,7 @@
             init, sync, focusShare, setChatOpen, setChannelsOpen, setSpeaking, showStage,
             syncViewport,
             notifyChatMessage, resetUnread, resetChatRoom, setChatConnection,
-            snapshot: () => ({ mode: activeShares.length ? 'sharing' : 'voice', selectedId, chatOpen, channelsOpen, unread, shareIds: activeShares.map((tile) => tile.id) }),
+            snapshot: () => ({ mode: selectedId ? 'sharing' : 'voice', selectedId, chatOpen, channelsOpen, unread, shareIds: activeShares.map((tile) => tile.id) }),
             destroy: () => {
                 disposed = true;
                 savedChatPosition = undefined;
@@ -372,8 +387,7 @@
                 bindings.splice(0).forEach((unbind) => unbind());
                 Array.from(cameraPreviews.keys()).forEach(releaseCameraPreview);
                 proxies.forEach((proxy) => proxy.remove());
-                choices.forEach((choice) => choice.remove());
-                proxies.clear(); choices.clear(); speaking.clear();
+                proxies.clear(); speaking.clear();
             },
         };
     };

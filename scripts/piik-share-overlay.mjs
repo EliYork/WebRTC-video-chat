@@ -111,6 +111,7 @@ export function preparePiikShareOverlay(source, out, Replace) {
         ['if _, supported := videoCodecs[name]; !supported {', 'if _, supported := videoCodecs[name]; !supported || name == "av1" {'],
     ]);
     patch('internal/app/mediaedge/source.go', [
+        ['type Source struct {', 'type Source struct {\n\tstartupRefreshSent bool'],
         ['source.outputBitrates = append([]uint32(nil), ceilings...)', `source.outputBitrates = append([]uint32(nil), ceilings...)
 \tvar startupBudget uint32
 \tif len(source.formats) == 2 {
@@ -126,7 +127,7 @@ export function preparePiikShareOverlay(source, out, Replace) {
     patch('internal/app/mediaedge/groups.go', [
         ['original bool\n}', 'original bool\n\toriginalBudget int64\n}'],
         ['demands = append(demands, outputDemand{consumer: edge.transport, active: active, lower: lower,', 'var originalBudget int64\n\t\tif active && !edge.local && observed && state.Target == 1 {\n\t\t\toriginalBudget = state.VideoBudget\n\t\t}\n\t\tdemands = append(demands, outputDemand{consumer: edge.transport, active: active, lower: lower, originalBudget: originalBudget,'],
-        ['\treturn plan, nil\n}', '\tapplyAdaptiveNativeBitrate(plan.Bitrates, demands, hasLowerDemand)\n\treturn plan, nil\n}'],
+        ['\treturn plan, nil\n}', '\tapplyAdaptiveNativeBitrate(plan.Bitrates, demands, hasLowerDemand)\n\tsource.refreshStartupReference(&plan)\n\treturn plan, nil\n}'],
         ['media.SetLowestLayerRateControlled(true)', 'media.SetLowestLayerRateControlled(true)\n\tmedia.SetAdaptiveOriginalStartupBudget(adaptiveOriginalStartupBudget(source.outputBitrates[1]))'],
     ]);
     patch('internal/media/forwarding/source.go', [

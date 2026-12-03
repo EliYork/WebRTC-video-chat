@@ -115,10 +115,11 @@ app.whenReady().then(async () => {
     };
     service.subscribe(publish);
     win.webContents.on('did-finish-load', () => publish(service.snapshot()));
+    let opened = 0;
     ipcMain.handle('voice:update-toolbar-action', (event, action) => {
         assert.equal(event.senderFrame, win.webContents.mainFrame);
-        assert.ok(['check', 'download', 'install'].includes(action));
-        return service[action]();
+        assert.equal(action, 'about');
+        opened++;
     });
     const run = script => win.webContents.executeJavaScript(script);
     const button = 'document.querySelector(".desktop-update")';
@@ -129,7 +130,7 @@ app.whenReady().then(async () => {
 
     version = '0.1.9';
     periodic();
-    await wait(() => run(`${button}.textContent === '更新' && !${button}.disabled`), 'background discovery');
+    await wait(() => run(`${button}.textContent === '查看更新' && !${button}.disabled`), 'background discovery');
     assert.equal(downloads, 0);
     assert.deepEqual(BrowserWindow.getAllWindows(), [win]);
     assert.equal(await run('typeof window.EliYorkDesktop.update'), 'undefined');
@@ -138,7 +139,7 @@ app.whenReady().then(async () => {
     const loaded = once(win.webContents, 'did-finish-load');
     win.webContents.reload();
     await loaded;
-    await wait(() => run(`${button} && ${button}.textContent === '更新'`), 'offer restored on refresh');
+    await wait(() => run(`${button} && ${button}.textContent === '查看更新'`), 'offer restored on refresh');
 
     const layouts = [];
     for (const [width, height] of [[1280, 720], [800, 600]]) {
@@ -170,17 +171,22 @@ app.whenReady().then(async () => {
             await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
     };
     await click();
+    await wait(() => opened === 1, 'open available update');
+    void service.download();
     await wait(() => finishDownload, 'user starts download');
-    assert.equal(await run(`${button}.disabled`), true);
+    assert.equal(await run(`${button}.disabled`), false);
+    await click();
+    await wait(() => opened === 2, 'open downloading update');
     updater.emit('download-progress', { percent: 42, transferred: 42, total: 100, bytesPerSecond: 42 });
     await wait(() => run(`${button}.textContent === '下载 42%'`), 'progress');
     finishDownload();
-    await wait(() => run(`${button}.textContent === '退出并安装' && !${button}.disabled`), 'verified download');
+    await wait(() => run(`${button}.textContent === '更新已就绪' && !${button}.disabled`), 'verified download');
     assert.deepEqual(order, []);
     await run(`${button}.click()`);
     assert.deepEqual(order, [], 'synthetic DOM events cannot install');
     await click();
-    await wait(() => order.includes('install'), 'explicit install handoff');
+    await wait(() => opened === 3, 'open verified update');
+    await service.install();
     assert.deepEqual(order, ['release', 'install']);
     assert.equal(downloads, 1);
     assert.equal(BrowserWindow.getAllWindows().length, 1);

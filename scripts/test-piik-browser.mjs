@@ -538,7 +538,62 @@ try {
                 m.params.args.map((a) => a.value ?? a.description).join(' ')
             );
     });
-    if (sfuOnly && process.argv.includes('--native')) {
+    if (process.argv.includes('--network-recovery')) {
+        const publisher = await open(), viewer = await open();
+        for (const client of [publisher, viewer]) {
+            await click(client, '#stageJoinVoice');
+            await wait(() => evaluate(client, "document.querySelector('#destroyPeer').dataset.sessionAction === 'hangup'"), 'voice joined');
+        }
+        await share(publisher);
+        const watch = '.channel-member:not(.is-local) .member-status-screen';
+        await wait(() => evaluate(viewer, `!!document.querySelector('${watch}')`), 'watch control');
+        await click(viewer, watch);
+        const advancing = () => evaluate(viewer, `(() => {
+            const video = document.querySelector('#video-grid .is-stage-focus video');
+            if (!video?.videoWidth || !video.srcObject) return false;
+            const count = video.getVideoPlaybackQuality().totalVideoFrames;
+            const advanced = window.__framePlayer === video && count > window.__frameCount;
+            window.__framePlayer = video;
+            window.__frameCount = count;
+            return advanced;
+        })()`);
+        await wait(advancing, 'first moving picture');
+        // Keep the socket alive for two media-only interruptions. Force the
+        // existing viewer transport closed and signal a network interface change.
+        for (let i = 0; i < 2; i++) {
+            const oldSocket = await evaluate(viewer, '__socket.id');
+            const closed = await evaluate(viewer, `(async () => {
+                let closed = 0;
+                for (const pc of __pcs) {
+                    if (pc.connectionState !== 'connected') continue;
+                    const stats = [...(await pc.getStats()).values()];
+                    if (stats.some(r => r.type === 'inbound-rtp' && r.kind === 'video' && r.framesDecoded > 0)) { pc.close(); closed++; }
+                }
+                navigator.connection.dispatchEvent(new Event('change'));
+                window.__framePlayer = null;
+                return closed;
+            })()`);
+            assert.ok(closed > 0, 'closed a decoding video connection');
+            await wait(() => evaluate(viewer, `__mediaStats().then(rows=>rows.some(row=>row.type==='inbound-rtp' && row.kind==='video' && row.framesDecoded>1))`), 'replacement transport decodes frames', 35000);
+            await wait(advancing, 'fresh pictures after media-only handoff', 30000);
+            assert.equal(await evaluate(viewer, '__socket.id'), oldSocket);
+        }
+        for (const client of [viewer, publisher, viewer, publisher]) {
+            const oldSocket = await evaluate(client, '__socket.id');
+            await send('Network.enable', {}, client);
+            await send('Network.emulateNetworkConditions', { offline:true, latency:0, downloadThroughput:0, uploadThroughput:0 }, client);
+            await evaluate(client, 'void __socket.io.engine.close()');
+            await delay(750);
+            await send('Network.emulateNetworkConditions', { offline:false, latency:30, downloadThroughput:-1, uploadThroughput:-1 }, client);
+            await wait(() => evaluate(client, `__socket.connected && __socket.id !== ${JSON.stringify(oldSocket)} && document.querySelector('#destroyPeer').dataset.sessionAction === 'hangup'`), 'voice owner restored');
+            await wait(async () => (await mediaRequest(viewer, { action:'list' })).shares?.length === 1, 'one active publication');
+            await evaluate(viewer, 'window.__framePlayer = null');
+            await wait(advancing, 'selected player presents new frames after reconnect');
+            assert.equal(await evaluate(publisher, "__capture.getVideoTracks()[0].readyState"), 'live');
+        }
+        assert.deepEqual(errors, []);
+        console.log('PASS two media-only rebuilds and four alternating publisher/viewer interruptions with fresh displayed frames');
+    } else if (sfuOnly && process.argv.includes('--native')) {
         const report = await runNativeScenario({ open, evaluate, click, wait, mediaRequest, port, work, screenshot, sfuOnly });
         assert.deepEqual(errors, []);
         console.log(JSON.stringify(report, null, 2));

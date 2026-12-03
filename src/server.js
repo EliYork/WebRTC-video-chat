@@ -281,6 +281,8 @@ const samePresenceState = (left, right) =>
         'hasMic',
         'micPermissionDenied',
         'muted',
+        'outputMuted',
+        'avatarImage',
         'cameraOn',
         'screenSharing',
     ].every((key) => left?.[key] === right?.[key]);
@@ -471,7 +473,7 @@ const hasOnlyOptionalBooleans = (values) =>
     values.every((value) => value === undefined || typeof value === 'boolean');
 
 const handlePresenceUpdate = (
-    { senderName, hasMic, micPermissionDenied, muted, cameraOn } = {},
+    { senderName, avatarImage, hasMic, micPermissionDenied, muted, outputMuted, cameraOn } = {},
     socket
 ) => {
     const owner = voiceCallSignaling.getVoiceOwner(socket);
@@ -480,7 +482,7 @@ const handlePresenceUpdate = (
     if (
         !channel ||
         !owner ||
-        !hasOnlyOptionalBooleans([hasMic, micPermissionDenied, muted, cameraOn])
+        !hasOnlyOptionalBooleans([hasMic, micPermissionDenied, muted, outputMuted, cameraOn])
     ) {
         return;
     }
@@ -509,6 +511,8 @@ const handlePresenceUpdate = (
             micPermissionDenied !== undefined
                 ? micPermissionDenied
                 : member.micPermissionDenied === true,
+        avatarImage: avatarImage ?? member.avatarImage ?? '',
+        outputMuted: outputMuted ?? (member.outputMuted === true),
         muted: muted !== undefined ? muted : member.muted === true,
         cameraOn: cameraOn !== undefined ? cameraOn : member.cameraOn === true,
         screenSharing: socket.data.voiceScreenSharing === true,
@@ -537,11 +541,11 @@ const presenceUpdateLimiter = createPresenceUpdateLimiter({
     apply: handlePresenceUpdate,
 });
 
-const submitPresenceUpdate = (socket, { senderName, hasMic, micPermissionDenied, muted, cameraOn }, joining = false) => {
+const submitPresenceUpdate = (socket, { senderName, avatarImage, hasMic, micPermissionDenied, muted, outputMuted, cameraOn }, joining = false) => {
     const fields = { senderName: joining ? normalizeSenderName(senderName) : senderName,
-        hasMic, micPermissionDenied, muted, cameraOn };
+        avatarImage, hasMic, micPermissionDenied, muted, outputMuted, cameraOn };
     if (joining) {
-        for (const key of ['hasMic', 'micPermissionDenied', 'muted', 'cameraOn']) {
+        for (const key of ['hasMic', 'micPermissionDenied', 'muted', 'outputMuted', 'cameraOn']) {
             fields[key] = fields[key] === true;
         }
     }

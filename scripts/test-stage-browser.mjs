@@ -184,7 +184,7 @@ const checkDock = (result) => {
         assert.ok(result.dock.w <= 320 && result.dock.x === result.sidebar.x, 'Dock parent bounded to the left column');
         assert.ok(Math.abs(result.sidebar.y + result.sidebar.h - height) <= 1, 'left column reaches bottom');
         assert.ok(result.nav.y + result.nav.h <= result.dock.y + 1, 'channel list never overlaps Dock');
-        assert.ok(result.members.x >= result.dock.x + result.dock.w, 'Dock never overlaps central stage');
+        assert.ok((result.mode === 'sharing' ? result.stage.x : result.members.x) >= result.dock.x + result.dock.w, 'Dock never overlaps central stage');
         if(result.chat.display !== 'none') assert.ok(result.chat.y + result.chat.h >= height - 1, 'no footer row below right chat');
         if(result.mode === 'voice') assert.ok(result.members.y + result.members.h >= height - 1, 'no footer row below voice stage');
     } else {
@@ -317,7 +317,7 @@ try {
     const dockLeaveContrast = await buttonContrast(a, '#destroyPeer');
     assert.ok(dockLeaveContrast.ratio >= 4.5, 'the leave action has readable text');
     assert.deepEqual(await evaluate(a, `(() => {
-        const card = document.querySelector('#member-cards #local-video .voice-placeholder-avatar');
+        const card = document.querySelector('#member-cards #local-video .tile-avatar');
         const signal = document.querySelector('#callSignal');
         const detail = document.querySelector('#callSignalDetail');
         return { stage: document.querySelector('#main').dataset.mobilePanel,
@@ -550,7 +550,19 @@ try {
     await wait(() => evaluate(b, `document.querySelector('#chatMessages').textContent.includes('camera lifecycle regression')`), 'chat after camera restart');
     await send('Emulation.setDeviceMetricsOverride', { width:1920,height:1080,deviceScaleFactor:1,mobile:false }, a);
     await screenshot(a, 'voice-two-members');
+    await evaluate(a,`(async()=>{
+        const canvas=document.createElement('canvas');canvas.width=canvas.height=48;
+        const ctx=canvas.getContext('2d');ctx.fillStyle='pink';ctx.fillRect(0,0,48,48);
+        const blob=await new Promise(resolve=>canvas.toBlob(resolve));
+        const input=document.querySelector('#avatarFile'), files=new DataTransfer();
+        files.items.add(new File([blob],'portrait.png',{type:'image/png'}));input.files=files.files;
+        input.dispatchEvent(new Event('change'));
+    })()`);
+    await wait(()=>evaluate(b,"!!document.querySelector('.channel-member:not(.is-local) .channel-member-avatar img') && !!document.querySelector('#member-cards .member-card:not(#local-video) .tile-avatar img')"), 'remote avatar in sidebar and card');
     await share(a);
+    const remoteWatch = '.channel-member:not(.is-local) .member-status-screen';
+    await wait(() => evaluate(b, `!!document.querySelector('${remoteWatch}')`), 'sidebar share');
+    await click(b, remoteWatch);
     await wait(() => evaluate(b, `document.querySelector('#main').dataset.stageMode === 'sharing' && document.querySelector('#video-grid > .is-stage-focus video')?.videoWidth === 1280`), 'remote synthetic screen reception, not the preceding camera frame');
     await evaluate(b, `window.__screenPlayer = document.querySelector('#video-grid > .is-stage-focus video'); window.__screenTrack = __screenPlayer.srcObject.getVideoTracks()[0];`);
     await click(a, '#toggleVideo');
@@ -596,19 +608,17 @@ try {
         assert.equal(result.overflow, false, `horizontal overflow ${width}x${height}`);
         assert.ok(result.stage.w > 0 && result.stage.h > 0, `visible stage ${width}`);
         checkDock(result);
-        if (width <= 1000 && width > 640 && height <= 550) assert.ok(result.stage.x + result.stage.w <= result.members.x + 1, 'landscape stage beside members');
-        else assert.ok(result.stage.y + result.stage.h <= result.members.y + 1, 'stage above member strip');
+        assert.equal(result.members.display, 'none', 'watching hides duplicate member controls');
         if (!compactViewport(width,height)) {
             assert.ok(result.dock.w <= 320 && result.dock.x < result.stage.x, 'real dock remains in left column');
             assert.ok(result.chat.y + result.chat.h >= height - 1, 'chat uses released bottom space');
-        } else assert.ok(result.members.y + result.members.h <= result.dock.y + 1, 'compact viewport member strip above dock');
+        } else assert.ok(result.stage.y + result.stage.h <= result.dock.y + 1, 'compact player above dock');
         assert.equal(result.fit, 'contain');
         if (width <= 640 && width < height) {
             const { w, h, mediaWidth, mediaHeight } = result.picture;
             const aspectHeight = w * mediaHeight / mediaWidth;
             assert.ok(h > 0 && h <= aspectHeight + 2, `portrait video has no oversized matte at ${width}x${height}: ${JSON.stringify(result.picture)}`);
             if (width <= 390) assert.ok(Math.abs(h - aspectHeight) <= 2, 'portrait video uses the full fitted size');
-            assert.ok(result.members.y <= result.stage.y + result.stage.h + 2, 'member strip follows the fitted player');
         }
         assert.ok(result.cards.every((card) => card.w <= 320 && card.h <= 210), 'bounded member cards');
         layouts.push(result);
@@ -785,8 +795,8 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width:1920,height:1080,deviceScaleFactor:1,mobile:false }, b);
     await evaluate(b, `window.__stageProbe.shareSize = {width:540,height:960}`);
     await share(b);
-    await wait(() => evaluate(a, `document.querySelectorAll('#share-sources button').length === 2`), 'two simultaneous shares');
-    await evaluate(a, `document.querySelectorAll('#share-sources button')[1].click(); window.__selectedSource = document.querySelector('#video-grid > .is-stage-focus').id;`);
+    await wait(() => evaluate(a, `document.querySelectorAll('.channel-member .member-status-screen').length === 2`), 'two simultaneous shares');
+    await evaluate(a, `document.querySelector('.channel-member:not(.is-local)').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); window.__selectedSource = document.querySelector('#video-grid > .is-stage-focus').id;`);
     await click(a, '#stageChatToggle'); await click(a, '#stageChatToggle');
     assert.equal(await evaluate(a, `document.querySelector('#video-grid > .is-stage-focus').id === __selectedSource`), true);
     await send('Emulation.setDeviceMetricsOverride', { width:390,height:844,deviceScaleFactor:1,mobile:true }, a);
@@ -802,10 +812,10 @@ try {
     await viewportReady(a,1920,1080);
     await click(a, '.local-screen-preview-toggle');
     assert.equal(await evaluate(a, `__stageProbe.shares[0].getVideoTracks()[0].readyState`), 'live');
-    assert.equal(await evaluate(b, `document.querySelectorAll('#share-sources button').length`), 2);
+    assert.equal(await evaluate(b, `document.querySelectorAll('.channel-member .member-status-screen').length`), 2);
     await click(a, '.local-screen-preview-toggle');
     await click(b, '#shareScreen');
-    await wait(() => evaluate(a, `document.querySelectorAll('#share-sources button').length === 1`), 'focus fallback to remaining share');
+    await wait(() => evaluate(a, `document.querySelectorAll('.channel-member .member-status-screen').length === 1`), 'focus fallback to remaining share');
     await evaluate(b, `window.__shareMic = __cameraTile.querySelector('video').srcObject.getAudioTracks()[0];`);
     await click(a, '#shareScreen');
     await wait(() => evaluate(b, `document.querySelector('#main').dataset.stageMode === 'voice'`), 'last share end');
@@ -823,7 +833,7 @@ try {
         assert.equal(result.overflow, false, `voice horizontal overflow ${width}`);
         assert.equal(result.stage.display, 'none', 'no empty black stage in voice mode');
         assert.ok(result.members.h > 0 && result.members.w > 0, `voice members ${width}`);
-        assert.ok(result.cards.every((card) => card.w <= 720 && card.h >= 140));
+        assert.ok(result.cards.every((card) => card.w <= 720 && card.h >= 60));
         if (!compactViewport(width,height)) {
             assert.ok(result.chat.w > 0 && result.chat.h > 0);
             assert.ok(result.members.x + result.members.w <= result.chat.x + 1, 'voice members precede right chat');

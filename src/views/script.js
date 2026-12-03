@@ -206,8 +206,8 @@ const renderRemoteMedia = (peerId, baseStream, generation) => {
 const screenShareVolumeController =
     screenShareVolumeControllerApi.createController({
         MediaStreamCtor: MediaStream,
-        applyElementState: ({ element, muted, volume }) =>
-            applyScreenShareOutputSettings(element, { muted, volume }),
+        applyElementState: ({ element, muted, volume, ownerKey }) =>
+            applyScreenShareOutputSettings(element, { muted: muted || stageLayout?.snapshot().selectedId !== ownerKey, volume }),
         attachMediaElement: (mediaElement, stream) =>
             voiceMediaLifecycle.attachAndPlayMedia({
                 mediaElement,
@@ -418,6 +418,7 @@ const getDiagnosticQualitySource = (peerId) => {
                 microphoneGain: noiseSettingsUI.getMicGain(),
             },
             routeStatus,
+            awaitingFrames: usingPiik && screenSfuRuntime.awaitingFrames?.(peerId),
             piikConnections: usingPiik ? screenSfuRuntime.getDiagnosticConnections?.(peerId) : undefined,
             outputGain: remoteAudioGain.getSnapshot(),
             ...(serverSource ? { pc: serverSource.pc } : {}),
@@ -520,6 +521,32 @@ const stopCallTimer = () => {
     notifyMediaDock();
 };
 
+let avatarImage = '';
+try { avatarImage = localStorage.getItem('voice-avatar') || ''; } catch { /* 隐私模式下无本地存储 */ }
+const avatarButton = byId('chooseAvatar');
+const avatarFile = byId('avatarFile');
+const renderMyAvatar = () => window.VoicePresenceViewModel.renderAvatar(avatarButton, avatarImage, '♡');
+renderMyAvatar();
+avatarButton?.addEventListener('click', () => avatarFile?.click());
+avatarFile?.addEventListener('change', async () => {
+    const file = avatarFile.files[0];
+    avatarFile.value = '';
+    if (!file) return;
+    try {
+        if (file.size > 8 * 1024 * 1024) throw Error();
+        const bitmap = await createImageBitmap(file);
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 64;
+        const side = Math.min(bitmap.width, bitmap.height);
+        canvas.getContext('2d').drawImage(bitmap, (bitmap.width-side)/2, (bitmap.height-side)/2, side, side, 0, 0, 64, 64);
+        bitmap.close();
+        avatarImage = canvas.toDataURL('image/jpeg', 0.8);
+        try { localStorage.setItem('voice-avatar', avatarImage); } catch { /* 配额或隐私模式下仅影响下次进入 */ }
+        renderMyAvatar();
+        emitLocalPresenceUpdate();
+    } catch { avatarButton.title = '请选择 8 MB 以内的图片'; }
+});
+
 const hasLiveCameraTrack = () =>
     Boolean(
         cameraStream
@@ -531,9 +558,9 @@ const getLocalPresenceState = () => {
     const audioTrack = myVideoStream?.getAudioTracks()[0];
 
     return {
-        hasMic: Boolean(audioTrack),
+        hasMic: audioTrack?.readyState === 'live' && audioProcessingRuntime.diagnostics(myVideoStream)?.sourceLive !== false,
         micPermissionDenied,
-        muted: Boolean(audioTrack && !audioTrack.enabled),
+        muted: Boolean(audioTrack && (!audioTrack.enabled || audioTrack.muted)),
         cameraOn: hasLiveCameraTrack(),
         screenSharing: Boolean(sharingNow),
     };
@@ -542,7 +569,7 @@ const getLocalPresenceState = () => {
 const getLocalPresencePayload = () => {
     const { cameraOn, hasMic, micPermissionDenied, muted } =
         getLocalPresenceState();
-    return { cameraOn, hasMic, micPermissionDenied, muted };
+    return { cameraOn, hasMic, micPermissionDenied, muted, outputMuted, avatarImage };
 };
 
 const getLocalPresenceMember = () => ({
@@ -552,7 +579,7 @@ const getLocalPresenceMember = () => ({
     senderName: getChatName(),
     joinedVoice: Boolean(joinedVoiceRoomId),
     ...getLocalPresenceState(),
-    outputMuted,
+    avatarImage, outputMuted,
 });
 
 const emitLocalPresenceUpdate = () => {
@@ -617,8 +644,7 @@ const getMediaDockSnapshot = () => {
         microphoneControlsAvailable: session.state !== 'disposed',
         microphoneIntentOnly: session.desiredVoiceState !== 'joined',
         microphoneEnabled: (!actualVoiceJoined && !microphoneTrack) ? microphoneOperation.desired : Boolean(
-            microphoneTrack?.readyState === 'live' && microphoneTrack.enabled &&
-            audioProcessingRuntime.diagnostics(myVideoStream)?.sourceLive !== false
+            getLocalPresenceState().hasMic && microphoneTrack.enabled && !microphoneTrack.muted
         ),
         microphoneError: mediaErrors.microphone,
         microphoneGain: noiseSettingsUI.getMicGain(),
@@ -1830,7 +1856,7 @@ const addFullscreenControls = (tile) => {
 
 const getTileMember = (tile) => {
     const peerId = tile.dataset.peerId;
-    const isLocal = tile.id === 'local-video' || peerId === localPeerId;
+    const isLocal = tile.id === 'local-video' || Boolean(peerId && peerId === localPeerId);
 
     if (isLocal) {
         return getLocalPresenceMember();
@@ -1839,7 +1865,7 @@ const getTileMember = (tile) => {
     const member = presenceMembersByPeerId.get(peerId) || {
         peerId,
         senderName: peerId ? `Peer ${peerId.slice(0, 8)}` : 'Peer',
-        hasMic: true,
+        hasMic: false,
     };
 
     return {
@@ -1966,6 +1992,7 @@ const updateVideoTileStatus = (tile) => {
     const statusText = getMemberTileText(member);
 
     tileStatusUI.renderTileStatus(tile, {
+        avatarImage: member.avatarImage,
         avatarText: createTileAvatarText(displayName),
         hasVideo,
         isScreenShare,
@@ -3863,7 +3890,7 @@ mediaDockAdapter = mediaDockAdapterApi.createMediaDockAdapter({
         setOutputMuted: (muted) => {
             outputMuted = Boolean(muted);
             notifyMediaDock();
-            updateAllVideoTileStatus();
+            emitLocalPresenceUpdate();
             return applyOutputSettingsToRemoteMedia();
         },
         setOutputVolume: (volume) => {
@@ -3910,7 +3937,7 @@ stageLayout = window.VoiceStageLayout.createRuntime({
     root: mainLayout,
     stage: videoGrid,
     members: byId('member-cards'),
-    sources: byId('share-sources'),
+    onWatchChange: () => screenShareVolumeController.reapplyAll(),
     chat: chatPanelRoot,
     getTiles: getVideoTiles,
     getMember: getTileMember,
@@ -3923,6 +3950,7 @@ stageLayout = window.VoiceStageLayout.createRuntime({
             joined: Boolean(joinedVoiceRoomId),
             pending: session.desiredVoiceState === 'joined' && !joinedVoiceRoomId,
             connectionState: session.state,
+            roomId,
             channelName: getChannelName(roomId),
             memberCount: channel?.count,
         };
@@ -3941,7 +3969,7 @@ window.addEventListener('pagehide', (event) => { if (!event.persisted) shareWatc
 const speakingRuntime = window.VoiceSpeakingRuntime.createRuntime({
     getSources: () => getVideoTiles().map((tile) => ({
         id: tile.id,
-        stream: tile.id === 'local-video' ? myVideoStream : getPrimaryTileMediaElement(tile)?.srcObject,
+        stream: tile.id === 'local-video' ? myVideoStream : voicePeerRegistry.getQualitySource(tile.id)?.stream,
         enabled: getTileMember(tile).hasMic && !getTileMember(tile).muted,
     })),
     onSpeaking: (id, speaking) => {
@@ -3952,6 +3980,13 @@ const speakingRuntime = window.VoiceSpeakingRuntime.createRuntime({
         sidebarRuntime?.setSpeaking(id === 'local-video' ? localPeerId : id, speaking);
     },
     onLevel: (id, level) => {
+        const peerId = id === 'local-video' ? localPeerId : id;
+        const row = peerId && document.querySelector(`.channel-member[data-peer-id="${CSS.escape(peerId)}"]`);
+        const proxy = document.querySelector(`.stage-member-proxy[data-source-id="${CSS.escape(id)}"]`);
+        for (const host of [byId(id), row, proxy]) {
+            for (const icon of host?.querySelectorAll('[data-morph-icon="mic"]') || [])
+                window.VoiceMorphIconUI.syncMicLevel(icon, level);
+        }
         if (id === 'local-video') window.VoiceMorphIconUI.syncMicLevel(byId('toggleAudio'), level);
     },
 });

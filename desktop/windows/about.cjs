@@ -26,6 +26,7 @@ function createAbout({ app, panels, window, updates, origin, cancelled = () => f
         return panels.about(
             {
                 clientVersion: app.getVersion(),
+                history: require('./release-history.json'),
                 webVersion,
                 origin,
                 packaged: app.isPackaged,

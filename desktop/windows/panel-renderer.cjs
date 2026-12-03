@@ -58,6 +58,28 @@ function render(state) {
           : '仍会提醒有新版，由你决定何时下载和安装。';
     const status = u?.status || 'preview',
         progress = u?.progress;
+    const history = $('#release-history');
+    if (!history.dataset.ready) {
+        for (const entry of info.history || []) {
+            const row = document.createElement('details');
+            const summary = document.createElement('summary');
+            summary.textContent = entry.version;
+            const notes = document.createElement('p');
+            notes.textContent = entry.notes;
+            row.append(summary, notes);
+            history.append(row);
+        }
+        history.dataset.ready = 'true';
+    }
+    const hasUpdate = ['available', 'downloading', 'verifying', 'downloaded'].includes(status);
+    $('#release-detail').hidden = !hasUpdate;
+    $('#release-detail').textContent = u?.releaseNotes || (info.history || []).find(entry => entry.version === u?.version)?.notes || '此版本未提供更新说明。';
+    const total = progress?.total;
+    const full = u?.fullSize;
+    const delta = total > 0 && full > total;
+    $('#download-size').hidden = !hasUpdate;
+    $('#download-size del').textContent = delta ? bytes(full) : '';
+    $('#download-size strong').textContent = total ? `本次下载 ${bytes(total)}` : full ? `完整安装包 ${bytes(full)} · 实际下载大小待确认` : '实际下载大小待确认';
     const views = {
         idle: [
             '客户端更新',
@@ -195,7 +217,7 @@ function render(state) {
     }
     $('#checked-at').textContent = u?.lastChecked
         ? `上次检查 ${new Date(u.lastChecked).toLocaleString('zh-CN', { hour12: false })}`
-        : '';
+        : '尚未检查';
     if (lastAnnouncement !== status) {
         $('#announcement').textContent = `${view[0]}。${view[1]}`;
         lastAnnouncement = status;

@@ -14,6 +14,7 @@
         'joinedVoice',
         'micPermissionDenied',
         'muted',
+        'outputMuted',
         'screenSharing',
     ];
 
@@ -234,6 +235,7 @@
 
         const normalizeMember = (member, roomId) => {
             const normalized = {
+                avatarImage: member?.avatarImage || '',
                 peerId: String(member?.peerId || ''),
                 roomId,
                 senderName: String(member?.senderName || 'Guest'),

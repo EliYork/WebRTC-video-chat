@@ -14,6 +14,7 @@ function createUpdates({
         version = '',
         busy = false,
         stopped = false;
+    let releaseNotes = '', fullSize = 0;
     let progress = null,
         error = '',
         lastChecked = null,
@@ -30,12 +31,19 @@ function createUpdates({
     updater.logger = {
         info: (message) => log(`update ${message}`),
         warn: (message) => log(`update ${message}`),
-        error: (message) => log(`update ${message}`),
+        error: (message) => {
+            if (phase === 'download' && String(message).startsWith('Cannot download differentially, fallback to full download:')) {
+                progress = fullSize ? { total: fullSize, percent: 0, transferred: 0, bytesPerSecond: 0, updatedAt: Date.now() } : null;
+                update('downloading');
+            }
+            log(`update ${message}`);
+        },
         debug: () => {},
     };
     const snapshot = () => ({
         status,
         version,
+        releaseNotes, fullSize,
         currentVersion: app.getVersion(),
         busy,
         progress: progress && { ...progress },
@@ -108,6 +116,8 @@ function createUpdates({
     updater.on('update-available', (info) => {
         if (stopped) return;
         version = info.version;
+        releaseNotes = typeof info.releaseNotes === 'string' ? info.releaseNotes : '';
+        fullSize = info.files?.find(file => /\.exe$/i.test(file.url))?.size || 0;
         update('available');
     });
     updater.on('update-not-available', () => {

@@ -33,24 +33,22 @@ function renderUpdateButton() {
     const state = updateState;
     const downloading = Number.isFinite(state?.percent) ? `下载 ${Math.floor(state.percent)}%` : '正在下载';
     const views = {
-        available: ['更新', 'download'],
+        available: ['查看更新'],
         checking: ['正在检查'],
         downloading: [downloading],
         verifying: ['正在校验'],
-        downloaded: ['退出并安装', 'install'],
+        downloaded: ['更新已就绪'],
         installing: ['正在准备安装'],
         cancelled: ['重试更新', 'check'],
         error: ['重试更新', 'check'],
     };
-    const [label, action] = views[state?.status] || [];
+    const [label] = views[state?.status] || [];
     updateButton.hidden = !state?.version || !label;
-    updateAction = updateButton.hidden || state.busy ? null : action;
+    updateAction = updateButton.hidden ? null : 'about';
     updateButton.disabled = !updateAction;
     if (updateButton.hidden) return;
     updateButton.textContent = label;
-    const description = state.status === 'downloaded'
-        ? `${label} ${state.version}，安装会结束通话和共享`
-        : `${label} ${state.version}`;
+    const description = `${label} ${state.version}，打开关于与更新`;
     updateButton.title = state.error || description;
     updateButton.setAttribute('aria-label', description);
 }

@@ -51,8 +51,8 @@ function fixture(options = {}) {
         order,
         states,
         bars,
-        available: () => {
-            updater.emit('update-available', { version: '0.1.4' });
+        available: (metadata = {}) => {
+            updater.emit('update-available', { version: '0.1.4', ...metadata });
             check.resolve({
                 isUpdateAvailable: true,
                 cancellationToken: token,
@@ -294,5 +294,25 @@ test('only the exit policy installs a verified update on shutdown', async () => 
         f.controller.stop();
         f.controller.installOnExit();
         assert.deepEqual(f.order, [[true, false]]);
+    } finally { f.controller.stop(); }
+});
+
+test('installer metadata and measured differential total follow a full-download fallback', async () => {
+    const f = fixture();
+    try {
+        const check = f.controller.check();
+        f.available({ releaseNotes: '本版更新说明', files: [{ url: 'client.exe', size: 12000000 }] });
+        await check;
+        assert.equal(f.controller.snapshot().releaseNotes, '本版更新说明');
+        assert.equal(f.controller.snapshot().fullSize, 12000000);
+        assert.equal(f.controller.snapshot().progress, null);
+        const download = f.controller.download();
+        f.updater.emit('download-progress', { percent: 50, total: 3000000, transferred: 1500000 });
+        assert.equal(f.controller.snapshot().progress.total, 3000000);
+        f.updater.logger.error('Cannot download differentially, fallback to full download: fixture');
+        assert.equal(f.controller.snapshot().progress.total, 12000000);
+        assert.equal(f.controller.snapshot().progress.transferred, 0);
+        f.download.resolve();
+        await download;
     } finally { f.controller.stop(); }
 });

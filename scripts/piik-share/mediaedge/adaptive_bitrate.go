@@ -47,3 +47,26 @@ func applyAdaptiveNativeBitrate(bitrates []uint32, demands []outputDemand, hasLo
 		bitrates[0] = min(bitrates[0], lower)
 	}
 }
+
+// Refresh the original layer once feedback has funded a substantially sharper
+// frame. The transport still owns its estimate, pacing and encoder budget.
+func (source *Source) refreshStartupReference(plan *OutputPlan) {
+	if !adaptiveNativeVideo(source.outputBitrates[1]) {
+		return
+	}
+	if !plan.Active[1] {
+		source.startupRefreshSent = false
+		return
+	}
+	_, initial := NativeAdaptiveStartupTargets()
+	if source.startupRefreshSent || plan.Bitrates[1] < 2*initial {
+		return
+	}
+	source.startupRefreshSent = true
+	for _, layer := range plan.RecoveryLayers {
+		if layer == 1 {
+			return
+		}
+	}
+	plan.RecoveryLayers = append(plan.RecoveryLayers, 1)
+}
