@@ -260,17 +260,22 @@ test('local share shows selected settings regardless of preview frames and handl
     await runTimers();
     const label = () =>
         tile.querySelector('.voice-media-quality-pill').textContent;
-    assert.equal(label(), '共享目标 1440p · 60fps');
+    assert.equal(label(), '共享目标 1440p · 60fps · — Mbps');
+    source.piikConnections = [];
     now += 1000;
     frames = 27;
     await runTimers();
-    assert.equal(label(), '共享目标 1440p · 60fps');
+    assert.equal(label(), '共享目标 1440p · 60fps · 0 Mbps');
+    source.piikConnections = [2.34, 3.5].map((rate) => ({
+        视频流: [{ 方向: '发送', 码率_Mbps: rate }],
+    }));
     now += 1000;
     await runTimers();
-    assert.equal(label(), '共享目标 1440p · 60fps');
+    assert.equal(label(), '共享目标 1440p · 60fps · 5.84 Mbps');
+    source.piikConnections[0].视频流[0].码率_Mbps = null;
     source.previewHidden = true;
     await runTimers();
-    assert.equal(label(), '共享目标 1440p · 60fps');
+    assert.equal(label(), '共享目标 1440p · 60fps · — Mbps');
     source.isScreenSharing = false;
     await runTimers();
     assert.equal(rt.getActivePeerCount(), 0);

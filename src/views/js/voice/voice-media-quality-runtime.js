@@ -3,6 +3,20 @@
 
     const SAMPLE_MS = 1000;
     const HIDDEN_SAMPLE_MS = 4000;
+    const formatSendRate = (connections) => {
+        if (!Array.isArray(connections)) return '— Mbps';
+        let total = 0;
+        for (const connection of connections) {
+            const streams = connection?.视频流?.filter((stream) => stream.方向 === '发送');
+            if (!streams?.length) return '— Mbps';
+            for (const stream of streams) {
+                const rate = stream.码率_Mbps;
+                if (!Number.isFinite(rate) || rate < 0) return '— Mbps';
+                total += rate;
+            }
+        }
+        return `${Number(total.toFixed(2))} Mbps`;
+    };
     const STANDARD_RESOLUTIONS = new Map([
         ['1280x720', '720p'],
         ['1920x1080', '1080p'],
@@ -221,13 +235,19 @@
                         options.resolutionPreset
                     ] || options.resolutionPreset;
                 const fps = roundPositive(options.frameRate);
+                const cached = global.VoiceShareDiagnostics?.getCached?.(state.tile);
+                const recent = cached && Date.now() - Date.parse(cached.采样时间) <= 10000;
+                const connections = source.piikConnections ??
+                    (recent && cached.连接?.length === source.outgoingConnections?.length ? cached.连接 : undefined);
                 const label = [
                     resolution,
                     fps ? `${fps}fps` : '',
+                    formatSendRate(connections),
                 ]
                     .filter(Boolean)
                     .join(' · ');
-                view?.render?.(state.tile, label, '共享目标');
+                const badge = view?.render?.(state.tile, label, '共享目标');
+                if (badge) badge.title = '分辨率和帧率为共享目标。Mbps 为本机各路共享发送速率之和，原生共享含音频，网页共享统计视频。';
                 schedule(peerId, state);
                 return;
             }

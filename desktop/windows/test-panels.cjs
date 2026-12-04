@@ -195,6 +195,24 @@ app.whenReady()
                 document.querySelector('#back-from-journal').click();
                 return { fits: page.scrollHeight <= page.clientHeight, dates, closed: !journal.open };
             })()`);
+            win.webContents.debugger.attach();
+            for (const [width, height] of [[1440, 942], [1024, 700]]) {
+                parent.setContentSize(width, height);
+                await new Promise(resolve => setTimeout(resolve, 100));
+                const bounds = view.getBounds();
+                assert.equal(bounds.width, 740);
+                await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+                    width: bounds.width, height: bounds.height, deviceScaleFactor: 1, mobile: false,
+                });
+                await until(win, `innerHeight === ${Math.min(720, height - 56)}`);
+                assert.equal(await win.webContents.executeJavaScript(`(() => {
+                    const page = document.querySelector('#about');
+                    const credit = document.querySelector('#project-credits');
+                    return page.scrollHeight <= page.clientHeight && credit.getBoundingClientRect().bottom <= innerHeight;
+                })()`), true);
+            }
+            await win.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+            win.webContents.debugger.detach();
             assert.ok(layout.fits);
             assert.deepEqual(layout.dates, info.history.map(entry => entry.date));
             assert.ok(layout.closed);

@@ -20,8 +20,8 @@ function createRoomPanel(parent, preload, hidden, floating = false) {
             view.setBounds({ x: 0, y: top, width, height: available });
             return;
         }
-        const w = Math.min(560, Math.max(1, width - 16));
-        const h = Math.min(620, Math.max(1, available - 16));
+        const w = Math.min(740, Math.max(1, width - 16));
+        const h = Math.min(720, Math.max(1, available - 16));
         const x = Math.min(width - w, Math.max(0, position?.x ?? Math.round((width - w) / 2)));
         const y = Math.min(height - h, Math.max(top, position?.y ?? top + Math.round((available - h) / 2)));
         position = { x, y };
