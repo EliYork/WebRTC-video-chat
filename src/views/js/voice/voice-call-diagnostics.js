@@ -153,7 +153,7 @@
             WebAudio输出切换支持: typeof global.AudioContext?.prototype.setSinkId === 'function',
         };
     };
-    const createRuntime = ({ getState, getConnections, getSources, getAudioRole, getReceiverHealth, onConnectionQuality, sanitize, history, getSocket, storage } = {}) => {
+    const createRuntime = ({ getState, getConnections, getSources, getAudioRole, getReceiverHealth, getAssistDiagnostics, onConnectionQuality, sanitize, history, getSocket, storage } = {}) => {
         let sessions = [];
         let current;
         let socket;
@@ -627,7 +627,8 @@
                     entries.set(record.开始时间, { ...record, 来源: '服务器' });
             }
             const recent = [...entries.values()].sort((a, b) => Date.parse(b.开始时间) - Date.parse(a.开始时间)).slice(0, 2);
-            return { 诊断格式: 6, 收集时间: new Date().toISOString(),
+            const assist = current && (!selected || selected === current) ? getAssistDiagnostics?.() : null;
+            return { ...(assist?.length ? { 本机当前协助预算: assist } : {}), 诊断格式: 6, 收集时间: new Date().toISOString(),
                 服务器存储: remote?.persistence || '暂不可用',
                 ...(recent.length ? {} : { 状态: '暂无最近通话记录' }),
                 通话记录: recent };
@@ -713,7 +714,7 @@
         const getLogs = () => ({ sessions: sessions.map(structuredCopy), currentIndex: sessions.indexOf(current), storageState });
         const clearLogs = () => {
             sessions = current ? [current] : [];
-            try { storage?.setItem(uplinkKey, '[]'); } catch { /* Storage may be unavailable. */ }
+            try { storage?.setItem(uplinkKey, '[]'); storage?.setItem('voice-relay-network-history', '[]'); } catch { /* Storage may be unavailable. */ }
             persist(); notifyLogs();
         };
         return {

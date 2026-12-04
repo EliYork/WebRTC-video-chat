@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<% const piikPrototype = typeof piikEnabled !== 'undefined' && piikEnabled; %>
+<% const brandIcon = '/assets/brand/voice.svg?v=brand-20261022'; const piikPrototype = typeof piikEnabled !== 'undefined' && piikEnabled; %>
 <html lang="zh-CN" data-room-boot="pending">
 <head>
     <meta charset="UTF-8">
@@ -7,7 +7,7 @@
     <title><%= channelName %> - 晓语音</title>
     <meta name="theme-color" content="#D97799">
     <link rel="icon" href="/favicon.ico?v=brand-20261022" sizes="16x16 32x32 48x48 256x256">
-    <link rel="icon" href="/assets/brand/voice.svg?v=brand-20261022" type="image/svg+xml" sizes="any">
+    <link rel="icon" href="<%= brandIcon %>" type="image/svg+xml" sizes="any">
     <link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png?v=brand-20261022">
     <style>
         body { background: #fbf7f9; }
@@ -48,7 +48,7 @@
     <script nonce="<%= cspNonce %>">window.VoiceRoomBoot.paint()</script>
     <header class="workspace-topbar" aria-label="晓语音" aria-busy="true" inert>
         <div class="workspace-brand">
-            <img class="workspace-mark" src="/assets/brand/voice.svg?v=brand-20261022" width="30" height="30" alt="" aria-hidden="true">
+            <img class="workspace-mark" src="<%= brandIcon %>" width="30" height="30" alt="" aria-hidden="true">
             <strong>晓语音</strong>
         </div>
         <div class="workspace-actions">
@@ -228,7 +228,7 @@
             <p id="stageShareNotice" class="stage-share-notice" role="status" hidden></p>
             <header class="members-heading"><div><strong id="stageChannelName"><%= channelName %></strong><span id="stageChannelStatus">语音成员舞台</span></div><span id="member-count">0 人</span></header>
             <div id="members-empty" class="members-empty" role="status">
-                <div class="stage-welcome-mark" aria-hidden="true">◖◗</div>
+                <img class="stage-welcome-mark" src="<%= brandIcon %>" width="72" height="72" alt="">
                 <h1 id="stageWelcomeTitle">加入语音，一起待一会儿</h1>
                 <p id="stageWelcomeDetail">加入后可以语音聊天，也可以从成员列表选择直播。</p>
                 <button id="stageJoinVoice" type="button">加入语音</button>

@@ -390,6 +390,11 @@ try {
         const avatar = document.querySelector(selector);
         return avatar && getComputedStyle(avatar).outlineStyle === 'solid';
     })`), 'speaking shows green outlines on the local avatars');
+    await click(b, '#toggleOutput');
+    await wait(() => evaluate(b, `!!document.querySelector('.channel-member.is-local .member-status-deafened[data-morph-icon="volume-off"]')`), 'local muted output matches the sidebar');
+    await wait(() => evaluate(a, `!!document.querySelector('.channel-member:not(.is-local) .member-status-deafened')`), 'other client receives output mute');
+    await click(b, '#toggleOutput');
+    await wait(() => evaluate(a, `!document.querySelector('.channel-member:not(.is-local) .member-status-deafened')`), 'other client receives output unmute');
     const fillHeights = await evaluate(b, `(() => {
         const button = document.querySelector('#toggleAudio');
         return [0, 0.25, 0.75, 1].map(level => {
@@ -589,6 +594,23 @@ try {
     await wait(() => evaluate(a, `document.querySelector('.is-stage-focus')?.dataset.playbackState === 'preview-hidden'`), 'hidden preview has a single status');
     assert.equal(await evaluate(a, `!document.querySelector('.is-stage-focus .local-screen-preview-placeholder').hidden &&
         document.querySelector('.is-stage-focus .share-watch-message').hidden`), true);
+    for (const [width, height] of [[1440, 900], [800, 600], [390, 844], [844, 390]]) {
+        await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, a);
+        await viewportReady(a, width, height);
+        const sizes = await evaluate(a, `(() => {
+            const rect = selector => document.querySelector(selector).getBoundingClientRect();
+            const headers = [...document.querySelectorAll('#member-cards .member-card')].map(card => {
+                const header = card.querySelector('.tile-header').getBoundingClientRect();
+                const bounds = card.getBoundingClientRect();
+                return bounds.height >= 36 && header.top >= bounds.top && header.bottom <= bounds.bottom + 1;
+            });
+            return { preview: rect('#local-video .tile-body').height, width: rect('#canvas').width, headers };
+        })()`);
+        assert.ok(sizes.preview >= 16 && sizes.width <= 421 && sizes.headers.length && sizes.headers.every(Boolean),
+            `owner preview and member cards at ${width}x${height}: ${JSON.stringify(sizes)}`);
+    }
+    await send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false }, a);
+    await viewportReady(a, 1920, 1080);
     await screenshot(a, 'sharing-local-preview-hidden');
     await click(a, '#video-grid .local-screen-preview-toggle');
     await wait(() => evaluate(a, `document.querySelector('#local-video video')?.srcObject?.getVideoTracks()[0] ===

@@ -964,6 +964,27 @@ test('desktop prefers native sharing while browser keeps web; reopening respects
     }
 });
 
+test('opening an idle desktop picker restores the last successful source and quality without starting capture', () => {
+    const fixture = createFixture();
+    fixture.window.CustomEvent = FakeEvent;
+    fixture.window.EliYorkDesktop = {};
+    const stub = createAdapterStub();
+    const { runtimeApi } = loadApis(fixture);
+    let opened;
+    fixture.document.addEventListener('voice-share-dialog-open', event => { opened = event.detail; });
+    const runtime = runtimeApi.createMediaDockRuntime({ root: fixture.root, adapter: stub.adapter,
+        getLastScreenShareOptions: () => ({ provider: 'native', nativeSourceKey: 'display:3', resolutionPreset: '1080p',
+            frameRate: 30, mode: 'detail', codecMode: 'auto', startBitrate: 'browser', nativeAudioTargetKey: '' }) });
+    runtime.init();
+    fixture.refs.screenButton.click();
+    assert.equal(opened.nativeSourceKey, 'display:3');
+    assert.equal(opened.mode, 'source');
+    assert.equal(fixture.refs.resolutionSelect.value, '1080p');
+    assert.equal(fixture.refs.frameRateSelect.value, '30');
+    assert.equal(stub.calls.has('startScreenShare'), false);
+    runtime.destroy();
+});
+
 test('screen options persist, rapid clicks start once, cancellation recovers, and active sharing remains editable', async () => {
     const fixture = createFixture();
     const { runtimeApi } = loadApis(fixture);

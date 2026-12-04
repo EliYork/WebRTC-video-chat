@@ -57,6 +57,8 @@
                 <option value="p2p" <%= piikCapabilities?.sfuOnly ? 'disabled' : 'selected' %>>仅 P2P</option>
                 <option value="auto" <%= piikCapabilities?.sfuOnly ? 'selected' : '' %> <%= piikCapabilities?.sfu ? '' : 'disabled' %>><%= piikCapabilities?.sfuOnly ? '服务器转发' : piikCapabilities?.sfu ? '直连优先，异常时转发' : '自动转发（服务器暂未启用）' %></option>
             </select></label>
+            <label class="share-field"><span>最大发送副本（下次共享生效）</span><select data-media-copies aria-label="本机最大发送副本，下次共享生效"><option>1</option><option>2</option><option selected>3</option></select></label>
+            <label class="share-field" hidden><input type="checkbox" data-media-assist>允许在非计量网络协助转发正在观看的共享（占用上传带宽，对端可见连接地址）</label>
             <% } %>
             <label class="share-field" data-share-mode-row><span>画面偏好</span><select data-screen-share-mode><option value="game" selected>流畅优先</option><option value="detail">文字清晰优先</option></select></label>
             <label class="share-field"><span>视频编码</span><select data-screen-share-codec><option value="auto" selected>自动</option><option value="av1">AV1 优先（实验）</option><option value="h264">H.264 优先</option><option value="vp8">VP8</option></select></label>

@@ -326,3 +326,20 @@ window.addEventListener(
     },
     { once: true }
 );
+
+const titlebar = $('.titlebar');
+let pointer;
+titlebar.addEventListener('pointerdown', event => {
+    if (current?.kind !== 'about' || event.button !== 0 || event.target.closest('button')) return;
+    pointer = { id: event.pointerId, x: event.screenX, y: event.screenY };
+    titlebar.setPointerCapture(pointer.id);
+    void voiceSettings.action('move', { phase: 'start' });
+});
+titlebar.addEventListener('pointermove', event => {
+    if (pointer?.id !== event.pointerId) return;
+    void voiceSettings.action('move', { phase: 'move', dx: Math.round(event.screenX - pointer.x), dy: Math.round(event.screenY - pointer.y) });
+});
+titlebar.addEventListener('lostpointercapture', () => {
+    pointer = null;
+    void voiceSettings.action('move', { phase: 'end' });
+});

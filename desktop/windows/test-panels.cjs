@@ -172,6 +172,21 @@ app.whenReady()
             assert.equal(await panels.about(info, controller), win);
             assert.equal(BrowserWindow.getAllWindows().length, 1);
             assert.ok(parent.contentView.children.some(view => view.webContents === win.webContents));
+            const view = parent.contentView.children.find(child => child.webContents === win.webContents);
+            const before = view.getBounds();
+            assert.ok(before.width < parent.getContentSize()[0] && before.x > 0);
+            await win.webContents.executeJavaScript(`(async () => {
+                await voiceSettings.action('move', { phase: 'start' });
+                await voiceSettings.action('move', { phase: 'move', dx: -75, dy: 20 });
+                await voiceSettings.action('move', { phase: 'end' });
+            })()`);
+            assert.equal(view.getBounds().x, Math.max(0, before.x - 75));
+            parent.setContentSize(460, 410);
+            await new Promise(resolve => setTimeout(resolve, 100));
+            const small = view.getBounds();
+            assert.ok(small.x >= 0 && small.y >= 40 && small.x + small.width <= 460 && small.y + small.height <= 410);
+            parent.setContentSize(560, 790);
+            await new Promise(resolve => setTimeout(resolve, 100));
             const layout = await win.webContents.executeJavaScript(`(() => {
                 const page = document.querySelector('#about');
                 document.querySelector('#open-journal').click();

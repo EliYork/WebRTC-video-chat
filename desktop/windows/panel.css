@@ -494,3 +494,6 @@ html:has(#about:not([hidden])), body:has(#about:not([hidden])) { height: 100%; o
 #release-history h3, #release-history time { display: inline; margin: 0; }
 #release-history time { margin-left: 12px; color: var(--muted); font-size: 13px; }
 #release-history p { margin: 4px 0 0; }
+
+body:has(#about:not([hidden])) { min-height: 100vh; border: 1px solid var(--line); }
+body:has(#about:not([hidden])) .titlebar { cursor: move; touch-action: none; }

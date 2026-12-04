@@ -7,6 +7,7 @@ module.exports = {
     files: [
         'package.json',
         'main.cjs',
+        'media-network.cjs',
         'preload.cjs',
         'refresh.cjs',
         'about.cjs',

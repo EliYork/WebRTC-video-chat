@@ -61,6 +61,7 @@ ipcRenderer.on('voice:update-state', (_event, value) => {
 contextBridge.exposeInMainWorld(
     'EliYorkDesktop',
     Object.freeze({
+        getMediaNetwork: () => ipcRenderer.invoke('voice:media-network'),
         waitForNativeShare: () => ipcRenderer.invoke('voice:native-share-ready'),
         refreshPage: () => ipcRenderer.invoke('voice:refresh'),
         noticeAvailableUpdate: (version) => ipcRenderer.invoke('voice:release-notice', version),

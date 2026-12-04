@@ -132,6 +132,34 @@ try {
     assert.ok(
         !JSON.stringify([...a.events, ...b.events]).includes('viewerGrant')
     );
+    const report = { action: 'assist-budget', sessionId: viewed.sessionId, limit: 3, availableKbps: 6000, copyKbps: 2400 };
+    assert.equal((await gateway.request(b, report)).slots, 0, 'no other viewer needs this stream');
+    const another = socket('additional-watcher', 'lobby');
+    await gateway.request(another, { action: 'watch', shareId: published.shareId });
+    const probe = { action: 'assist-probe', sessionId: viewed.sessionId };
+    assert.equal((await gateway.request(b, probe)).permitted, true);
+    assert.equal((await gateway.request(b, { ...probe, chunk: 1, data: Buffer.alloc(8192) })).permitted, false);
+    for (let chunk = 0; chunk < 5; chunk++) {
+        const reply = await gateway.request(b, { ...probe, chunk, data: Buffer.alloc([8192, 16384, 32768, 65536, 65536][chunk]) });
+        assert.equal(reply.permitted, true);
+    }
+    assert.equal((await gateway.request(b, { ...probe, chunk: 5, data: Buffer.alloc(8192) })).permitted, false);
+    assert.equal((await gateway.request(b, probe)).permitted, false, 'probe is rate limited');
+    assert.equal((await gateway.request(b, report)).slots, 2, 'budget pays for only two copies');
+    assert.equal((await gateway.request(b, { ...report, limit: 1 })).slots, 1, 'user ceiling');
+    await assert.rejects(gateway.request(another, report), /media-session-denied/);
+    await assert.rejects(gateway.request(b, { ...report, limit: 4 }), /invalid-assist-budget/);
+    const publisher = socket('second-source', 'lobby');
+    const concurrent = await gateway.request(publisher, { action: 'publish', quality: protocol.DEFAULT_QUALITY_SETTINGS });
+    const secondWatch = await gateway.request(b, { action: 'watch', shareId: concurrent.shareId });
+    await gateway.request(another, { action: 'watch', shareId: concurrent.shareId });
+    await wait(() => b.events.some(e => e.value.sessionId === secondWatch.sessionId && e.value.message?.type === 'authenticated'));
+    await gateway.request(b, { ...report, limit: 0 });
+    const grants = await Promise.all([report, { ...report, sessionId: secondWatch.sessionId }].map(input => gateway.request(b, input)));
+    assert.deepEqual(grants.map(grant => grant.slots).sort(), [0, 2], 'parallel streams cannot spend the same upload twice');
+    await gateway.request(b, { ...report, limit: 0 });
+    assert.equal((await gateway.request(b, { ...report, sessionId: secondWatch.sessionId })).slots, 2);
+    gateway.cleanupSocket(publisher);
     const second = await gateway.request(b, {
         action: 'publish',
         quality: protocol.DEFAULT_QUALITY_SETTINGS,
@@ -149,6 +177,8 @@ try {
         2,
         'independent shares in same channel'
     );
+    assert.equal((await gateway.request(b, report)).slots, 0, 'own publication takes priority');
+    gateway.cleanupSocket(another);
     gateway.cleanupSocket(a);
     a.owner = null;
     assert.deepEqual(gateway.snapshot(b), [

@@ -67,7 +67,7 @@
         }
 
         if (member.outputMuted === true) {
-            statuses.push({ key: 'deafened', label: '耳机静音', icon: 'fas fa-headphones' });
+            statuses.push({ key: 'deafened', label: '扬声器已静音', icon: 'fas fa-volume-mute' });
         }
 
         if (member.screenSharing) {
@@ -115,7 +115,7 @@
             if (picture.parentElement !== node) node.replaceChildren(picture);
         },
         renderMicIcon(node, key) {
-            const icon = { speaking: 'mic', muted: 'mic-off', 'no-mic': 'mic-off' }[key];
+            const icon = { deafened: 'volume-off', speaking: 'mic', muted: 'mic-off', 'no-mic': 'mic-off' }[key];
             if (icon) global.VoiceMorphIconUI?.syncButtonIcon(node, icon, { animate: false });
         },
         buildParticipantViewModel,

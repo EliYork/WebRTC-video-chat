@@ -217,12 +217,17 @@ export function createNativeSourcePicker(
                 return;
             }
             client = next;
-            sources = (await next.sources()).filter((s) => s.kind !== 'picker');
+            const listed = await next.sources();
             if (!visible || token !== generation) return;
+            sources = listed.filter((s) => s.kind !== 'picker');
             const missing =
                 selected &&
                 !sources.some((s) => nativeCaptureTargetKey(s) === selected);
             if (missing) selected = '';
+            const restored = sources.find(source => nativeCaptureTargetKey(source) === selected);
+            if (restored && (restored.kind === 'display' || restored.kind === 'window')) {
+                pages[restored.kind] = Math.floor(sources.filter(source => source.kind === restored.kind).indexOf(restored) / 3);
+            }
             if (status)
                 status.textContent = !sources.length ? '未找到可共享的画面。' : missing
                     ? '之前选择的窗口或屏幕已不可用，请重新选择。'

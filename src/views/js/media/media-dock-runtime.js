@@ -86,6 +86,7 @@
         root,
         adapter,
         initialScreenShareOptions = DEFAULT_SCREEN_SHARE_OPTIONS,
+        getLastScreenShareOptions = () => initialScreenShareOptions,
         logger = global.console,
         morphIconUI = global.VoiceMorphIconUI,
     } = {}) => {
@@ -662,7 +663,7 @@
                           codecMode: screenField('[data-screen-share-provider]')?.value === 'native' && codecMode === 'vp8' ? 'auto' : codecMode,
                           startBitrate,
                           provider: screenField('[data-screen-share-provider]')?.value || 'web',
-                          nativeSourceKey: screenField('[data-piik-native-source]')?.value || snapshot.screenShareOptions?.nativeSourceKey || '',
+                          nativeSourceKey: (editorMode === 'quality' ? snapshot.screenShareOptions?.nativeSourceKey : screenField('[data-piik-native-source]')?.value) || '',
                           nativeAudioMode: screenField('[data-native-audio-mode]')?.value || 'none',
                           nativeAudioTargetKey: screenField('[data-native-audio-target]')?.value || '',
                           shareAudio: screenField('[data-screen-share-provider]')?.value === 'native' ? (screenField('[data-native-audio-mode]')?.value || 'none') !== 'none' : screenField('[data-screen-share-audio]')?.checked === true,
@@ -808,15 +809,15 @@
             closePopovers();
             if (type === 'screen') {
                 editorMode = mode;
-                const options = getCurrentAdapterSnapshot().screenShareOptions;
-                if (getCurrentAdapterSnapshot().screenShareEnabled && options) {
+                const options = getCurrentAdapterSnapshot().screenShareOptions || getLastScreenShareOptions();
+                if (options?.provider) {
                     resolutionPreset = normalizeResolutionPreset(options.resolutionPreset);
                     frameRate = normalizeFrameRate(options.frameRate);
                     shareMode = options.mode;
                     codecMode = options.codecMode;
                     startBitrate = options.startBitrate;
                     const values = [['[data-screen-share-provider]', options.provider], ['[data-screen-share-bitrate]', options.maxBitrate ?? 0], ['[data-screen-share-route-mode]', options.routeMode ?? 'p2p'], ['[data-native-audio-mode]', options.nativeAudioMode || (options.shareAudio ? 'source' : 'none')]];
-                    values.forEach(([selector, value]) => { const el = screenField(selector); if (el) el.value = String(value); });
+                    values.forEach(([selector, value]) => { const el = screenField(selector); if (el && (selector !== '[data-screen-share-provider]' || global.EliYorkDesktop || value === 'web')) el.value = String(value); });
                     const audio = screenField('[data-screen-share-audio]');
                     if (audio) audio.checked = options.shareAudio === true;
                 }
@@ -864,7 +865,10 @@
                 closeWatcher = new global.CloseWatcher();
                 closeWatcher.addEventListener('close', closePopovers);
             }
-            if (type === 'screen') signalDialog('voice-share-dialog-open', { mode, nativeSourceKey: getCurrentAdapterSnapshot().screenShareOptions?.nativeSourceKey, nativeAudioTargetKey: getCurrentAdapterSnapshot().screenShareOptions?.nativeAudioTargetKey });
+            if (type === 'screen') {
+                const previous = getCurrentAdapterSnapshot().screenShareOptions || getLastScreenShareOptions();
+                signalDialog('voice-share-dialog-open', { mode, nativeSourceKey: previous?.nativeSourceKey, nativeAudioTargetKey: previous?.nativeAudioTargetKey });
+            }
             if (DEVICE_TYPES.includes(type)) {
                 adapter.refreshDevices?.(type);
             }

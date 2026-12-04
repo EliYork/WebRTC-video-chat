@@ -325,6 +325,7 @@ const clearIncomingVoiceAuthorization = () => {
     incomingVoiceCalls.clear();
 };
 screenSfuRuntime = (usingPiik ? window.PiikScreenMedia : window.VoiceScreenSfuRuntime).createRuntime({
+    getVoiceQuality: () => connectionQuality.snapshot({ state: voiceSessionRuntime.getSnapshot().state, online: navigator.onLine !== false }),
     onPublicationFailure: (message) => {
         if (sharingNow || screenShareRequestPending) stopScreenShare(currentPeer);
         if (typeof message === 'string' && message) {
@@ -595,6 +596,7 @@ const emitLocalPresenceUpdate = () => {
     if (localPeerId) {
         presenceMembersByPeerId.set(localPeerId, getLocalPresenceMember());
     }
+    sidebarRuntime?.refreshLocalMedia();
     updateAllVideoTileStatus();
 };
 
@@ -2760,8 +2762,8 @@ const startScreenShare = async (peer, options = {}, preparedStream) => {
     return true;
 };
 
-function rememberShareQuality({ resolutionPreset, frameRate, mode, codecMode, startBitrate, maxBitrate }) {
-    writeJsonStorage('voice-share-quality', { resolutionPreset, frameRate, mode, codecMode, startBitrate, maxBitrate });
+function rememberShareQuality(options) {
+    writeJsonStorage('voice-share-quality', voiceMediaLifecycle.normalizeScreenShareOptions(options));
 }
 
 const stopScreenShare = (peer) => {
@@ -3650,6 +3652,7 @@ window.addEventListener('popstate', () => {
 });
 
 callDiagnostics = window.VoiceCallDiagnostics.createRuntime({
+    getAssistDiagnostics: () => screenSfuRuntime.getAssistDiagnostics?.() || [],
     onConnectionQuality: sample => { connectionQuality.accept(sample); mediaDockAdapter?.notify(); },
     sanitize: sanitizeVoiceDiagnostic,
     history: voiceDiagnosticHistory,
@@ -3861,6 +3864,7 @@ sidebarRuntime = sidebarRuntimeApi.createSidebarRuntime({
     },
     onCopyRoomLink: ({ url }) => copyLinkUI.writeClipboardText(url),
     getRoomUrl: getChannelUrl,
+    getLocalMediaState: getLocalPresencePayload,
     isLocalMember: (member) =>
         Boolean(member.socketId && socket?.id === member.socketId),
     getMemberTileToggle,
@@ -3947,6 +3951,7 @@ mediaDockAdapter = mediaDockAdapterApi.createMediaDockAdapter({
 mediaDockRuntime = mediaDockRuntimeApi.createMediaDockRuntime({
     root: mediaDockRoot,
     adapter: mediaDockAdapter,
+    getLastScreenShareOptions: () => readJsonStorage('voice-share-quality', {}),
     initialScreenShareOptions: readJsonStorage('voice-share-quality', {}),
 });
 mediaDockRuntime.init();
@@ -3994,6 +3999,7 @@ const speakingRuntime = window.VoiceSpeakingRuntime.createRuntime({
     getSources: () => getVideoTiles().map((tile) => ({
         id: tile.id,
         stream: tile.id === 'local-video' ? myVideoStream : voicePeerRegistry.getQualitySource(tile.id)?.stream,
+        excludedTrackIds: remoteP2pTrackRoles.get(tile.dataset.peerId)?.filter(row => row.role === 'screen-share-audio').map(row => row.trackId),
         enabled: getTileMember(tile).hasMic && !getTileMember(tile).muted,
     })),
     onSpeaking: (id, speaking) => {

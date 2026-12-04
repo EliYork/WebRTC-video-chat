@@ -275,6 +275,10 @@ else {
             panels = createPanels({ BrowserWindow, ipcMain, screen, window: () => mainWindow, hidden: smoke, log,
                 preferences: windowPreferences, trayAvailable: () => windowLifecycle?.trayAvailable() || false });
             startNative();
+            ipcMain.handle('voice:media-network', event => {
+                if (!owned(event.sender, event.senderFrame?.url) || event.senderFrame !== mainWindow.webContents.mainFrame) return null;
+                return require('./media-network.cjs').getMediaNetwork();
+            });
             ipcMain.handle('voice:native-share-ready', async (event) => {
                 if (!owned(event.sender, event.senderFrame?.url) ||
                     event.senderFrame !== mainWindow.webContents.mainFrame)

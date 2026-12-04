@@ -51,6 +51,10 @@ function createPanels({
     ipcMain.handle('voice-panel:read', (event) => valid(event).state);
     ipcMain.handle('voice-panel:action', async (event, action, value) => {
         const entry = valid(event);
+        if (action === 'move' && entry.state.kind === 'about') {
+            entry.win.move(value);
+            return;
+        }
         if (action === 'open-credit') {
             if (entry.state.kind !== 'about' || !creditLinks.has(value)) throw Error('Unknown project link');
             await openExternal(value);
@@ -98,7 +102,7 @@ function createPanels({
         if (entry.updates) await entry.updates[action]();
     });
     function create(state) {
-        const win = createRoomPanel(window(), 'panel-preload.cjs', hidden);
+        const win = createRoomPanel(window(), 'panel-preload.cjs', hidden, state.kind === 'about');
         win.webContents.setAudioMuted(true);
         const id = win.webContents.id;
         const entry = {

@@ -33,7 +33,7 @@ export function summarizeDiagnosticSample(state) {
     add(result, '共享', rows(state.共享, 4).map(share => {
         const result = pick(share, '视频序号 角色 观看路径 播放指标状态');
         add(result, '目标', pick(share.共享目标, 'maxBitrate frameRate resolutionPreset routeMode'));
-        add(result, '播放', pick(share.播放画面, '提交合成器帧率 区间播放丢帧 最近帧收齐到提交_ms 暂停 页面后台 预览隐藏'));
+        add(result, '播放', pick(share.播放画面, '提交合成器帧率 区间播放丢帧 最近帧收齐到提交_ms 最近换流前后帧间隔_ms 换流首帧时间 暂停 页面后台 预览隐藏'));
         add(result, '连接', rows(share.连接, 4).map(connection));
         return result;
     }));
@@ -69,7 +69,7 @@ export function summarizeDiagnosticEvent(row) {
     const result = {
         ...pick(row, '时间 类型'),
         ...pick(row.内容?.会话, 'state 失败原因'),
-        ...pick(row.内容, '视频序号 参与者序号 序号 角色 路径 状态 state reason event 来源 阶段 编码 宽 高 区间卡顿次数 区间卡顿时长_ms 区间解码帧率'),
+        ...pick(row.内容, '视频序号 参与者序号 序号 角色 路径 状态 state reason event 来源 阶段 下游数量 编码 宽 高 区间卡顿次数 区间卡顿时长_ms 区间解码帧率'),
     };
     if (row.类型 === 'SFU接收异常诊断' || row.类型 === 'SFU接收回退诊断') {
         add(result, '健康采样', rows(row.内容?.健康采样).slice(-4).map(sample =>

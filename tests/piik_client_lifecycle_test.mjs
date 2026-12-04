@@ -33,6 +33,20 @@ const bundle = await build({
                 activate() { return { kind: 'promote', peerId: this.peer.peerId, peer: this.peer }; }
                 discard() { this.peer?.dispose(); }
             }
+            export const createOpaqueId = () => 'native-session';
+            export class NativeClient {}
+            export class NativeCapableViewerPeer {
+                constructor(_ice, events) { window.viewerPeers.push(events); window.nativeViews = (window.nativeViews || 0) + 1; this.nativeSource = window.nativeSource; }
+                dispose() {}
+            }
+            export class ViewerRelay {
+                constructor(_ice, _quality, events, _cap, _nat, factory) { this.events = events; this.factory = factory; window.relay = this; }
+                prepareChild(rev, candidate) { this.child = this.factory.create(candidate.childPeerId, candidate.connectionId, {}, candidate); return !!this.child; }
+                activateChildren(rev, children) { this.children = children; }
+                acceptSignal(peerId, payload) { this.lastSignal = [peerId, payload.connectionId]; }
+                updateCapacity(limit) { this.limit = limit; }
+                dispose() { this.disposed = true; }
+            }
             export class NativeSenderPeer {}
             export class NativeSfuPublisher {}
             export class HostSfuRoute {}
@@ -68,7 +82,7 @@ const bundle = await build({
     } }],
 });
 const flush = () => new Promise((resolve) => setImmediate(resolve));
-function fixture(options = {}) {
+function fixture(options = {}, desktop = false, { consent = true, trained = true } = {}) {
     const peers = new Map();
     const timers = new Map();
     let nextTimer = 0;
@@ -78,7 +92,20 @@ function fixture(options = {}) {
         setTimeout(callback, delay) { timers.set(++nextTimer, { callback, delay }); return nextTimer; },
         clearTimeout(id) { timers.delete(id); },
     };
-    const context = vm.createContext({ window, performance, document: { visibilityState: 'visible' } });
+    const settings = new Map();
+    const saved = new Map();
+    if (desktop) {
+        window.nativeSource = { client: { health: { nativeMedia: { encodedRelayOnly: true } } }, connectionId: 'upstream', generation: 1, codec: 'h264' };
+        saved.set('voice-media-assist', String(consent));
+        if (trained) saved.set('voice-relay-network-history', JSON.stringify(Array(3).fill({ net: 'wifi', time: Date.now(), kbps: 16000 })));
+        for (const key of ['[data-media-assist]', '[data-media-copies]']) settings.set(key, {
+            closest: () => ({}), addEventListener(type, fn) { this[type] = fn; },
+        });
+    }
+    const context = vm.createContext({ window, crypto: globalThis.crypto, performance, AbortController,
+        localStorage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) },
+        EliYorkDesktop: desktop ? { waitForNativeShare() {}, getMediaNetwork: async () => ({ key: 'wifi', loadKbps: 1000, cpuBusy: 0.25 }) } : null,
+        document: { querySelector: key => settings.get(key), visibilityState: 'visible' } });
     vm.runInContext(bundle.outputFiles[0].text, context);
     const events = new Map(), requests = [], delayed = new Map(), warnings = [];
     const socket = { connected: true,
@@ -88,6 +115,8 @@ function fixture(options = {}) {
             assert.ok(this.connected, 'Disconnected requests must not enter the reconnect buffer');
             requests.push(input);
             if (input.action === 'list') reply(null, { ok: true, shares: [] });
+            else if (input.action === 'assist-probe') reply(null, { ok: true, permitted: true });
+            else if (input.action === 'assist-budget') reply(null, { ok: true, slots: Math.min(2, input.limit) });
             else if (input.action === 'publish' || input.action === 'watch') delayed.set(input.action, reply);
             else reply(null, { ok: false, reason: 'voice-owner-missing' });
         },
@@ -100,7 +129,7 @@ function fixture(options = {}) {
         timer.callback();
         return timer.delay;
     };
-    return {runtime, socket, events, requests, delayed, peers, timers, runTimer,
+    return {runtime, socket, events, requests, delayed, peers, timers, runTimer, settings, window,
         viewerPeers: window.viewerPeers, get viewerSfu() { return window.viewerSfu; }};
 }
 const stream = {getVideoTracks: () => [{getSettings: () => ({width: 1280, height: 720}), readyState: 'live'}]};
@@ -370,4 +399,85 @@ test('automatic return to direct uses fresh SFU samples and skips comparison onl
     assert.ok(rescue.reports('route-ready'));
     assert.equal(rescue.reports('route-ready').qualityApproved, undefined);
     runtime.leave();
+});
+
+for (const withdrawal of ['consent cleared', 'own share started']) test('native viewer withdraws its encoded child: ' + withdrawal, async () => {
+    const routeEvents = [];
+    const f = fixture({ getVoiceQuality: () => ({ status: 'good' }), onRouteEvent: e => routeEvents.push(e) }, true);
+    f.runtime.setSession({ roomId: 'lobby', peerId: 'viewer', voiceSessionGeneration: 1 });
+    await flush();
+    f.events.get('piik:shares')([{ id: 'share', peerId: 'publisher' }]);
+    f.delayed.get('watch')(null, { ok: true, sessionId: 'view' });
+    await flush();
+    const signal = message => f.events.get('piik:message')({ sessionId: 'view', message });
+    const direct = { upstream: { kind: 'peer', peerId: 'host' }, childPeerIds: [] };
+    signal({ type: 'authenticated', peerId: 'viewer', routePolicy: { peerOnly: true },
+        qualitySettings: {}, connectionId: 'upstream', routeRevision: 1, routeAssignment: direct });
+    const peer = f.viewerPeers.at(-1);
+    peer.onFirstDecodedFrame('upstream');
+    peer.onUpdate({ connectionState: 'connected', metrics: { bitrateKbps: 2000, sampleTimestampMs: Date.now() } });
+    await flush();
+    assert.equal(f.window.relay.limit, 2);
+    const assignment = { ...direct, childPeerIds: ['child'] };
+    signal({ type: 'route-update', phase: 'prepare', revision: 2, assignment,
+        candidate: { transport: 'direct', connectionId: 'downstream', childPeerId: 'child' } });
+    assert.ok(f.window.relay.child);
+    signal({ type: 'signal', fromPeerId: 'child', payload: { connectionId: 'downstream' } });
+    assert.deepEqual(Array.from(f.window.relay.lastSignal), ['child', 'downstream']);
+    signal({ type: 'route-update', phase: 'active', revision: 2, assignment });
+    assert.equal(f.runtime.snapshot().relay, true);
+    if (withdrawal === 'own share started') {
+        const publishing = f.runtime.publish(stream, { resolutionPreset: '720p' });
+        assert.equal(routeEvents.at(-1).reason, 'own-share-start');
+        assert.equal(routeEvents.at(-1).下游数量, 1);
+        assert.equal(f.requests.at(-2).limit, 0);
+        f.delayed.get('publish')(null, { ok: false, reason: 'cancelled' });
+        await assert.rejects(publishing);
+    } else {
+        const toggle = f.settings.get('[data-media-assist]');
+        toggle.checked = false;
+        toggle.change();
+        assert.equal(f.requests.at(-1).limit, 0);
+    }
+    assert.equal(f.window.relay.disposed, true);
+    assert.equal(f.runtime.snapshot().relay, false);
+    f.runtime.leave();
+});
+
+async function startViewer(f) {
+    f.runtime.setSession({ roomId: 'lobby', peerId: 'viewer', voiceSessionGeneration: 1 });
+    await flush();
+    f.events.get('piik:shares')([{ id: 'share', peerId: 'publisher' }]);
+    f.delayed.get('watch')(null, { ok: true, sessionId: 'view' });
+    await flush();
+    f.events.get('piik:message')({ sessionId: 'view', message: {
+        type: 'authenticated', peerId: 'viewer', routePolicy: { peerOnly: true }, qualitySettings: {},
+        connectionId: 'upstream', routeRevision: 1, routeAssignment: { upstream: { kind: 'peer', peerId: 'host' }, childPeerIds: [] },
+    } });
+    const peer = f.viewerPeers.at(-1);
+    peer.onFirstDecodedFrame('upstream');
+    peer.onUpdate({ connectionState: 'connected', metrics: { bitrateKbps: 3000, sampleTimestampMs: Date.now() } });
+    await flush();
+}
+test('Windows viewing without assist consent uses browser playback and sends no probe', async () => {
+    const f = fixture({ getVoiceQuality: () => ({ status: 'good' }) }, true, { consent: false });
+    await startViewer(f);
+    assert.equal(f.window.nativeViews || 0, 0);
+    assert.equal(f.requests.some(r => r.action === 'assist-probe'), false);
+    f.runtime.leave();
+});
+test('a pure viewer can qualify for one first copy from acknowledged probe data', async () => {
+    const f = fixture({ getVoiceQuality: () => ({ status: 'good' }) }, true, { trained: false });
+    await startViewer(f);
+    for (let i = 0; i < 4; i++) {
+        const delay = [...f.timers.entries()].find(([, timer]) => timer.delay === 50);
+        if (!delay) break;
+        f.timers.delete(delay[0]); delay[1].callback();
+        await flush();
+    }
+    const budget = f.requests.find(r => r.action === 'assist-budget');
+    assert.equal(budget?.limit, 1);
+    assert.ok(budget.availableKbps >= budget.copyKbps);
+    assert.ok(f.requests.reduce((n, r) => n + (r.data?.byteLength || 0), 0) <= 184 * 1024);
+    f.runtime.leave();
 });

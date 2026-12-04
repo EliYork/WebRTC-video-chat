@@ -618,3 +618,16 @@ test('a removed collector frame cannot disturb a new collector on the same tile 
     assert.equal(scheduled.length, 2);
     assert.equal(cancelled.at(-1).id, current.id);
 });
+
+test('a viewer measures the foreground gap across stream replacement on the same tile', async () => {
+    const { api, input, scheduled, setNow } = frameReads();
+    await api.sync(input, { force: true });
+    scheduled.at(-1).fn(1000, { presentedFrames: 100 });
+    input.stream = {};
+    await api.sync(input, { force: true });
+    scheduled.at(-1).fn(1470, { presentedFrames: 1 }); setNow(1471);
+    const snapshot = await api.sync(input, { force: true });
+    assert.equal(snapshot.播放画面.最近换流前后帧间隔_ms, 470);
+    assert.ok(snapshot.播放画面.换流首帧时间);
+    api.remove(input.tile);
+});

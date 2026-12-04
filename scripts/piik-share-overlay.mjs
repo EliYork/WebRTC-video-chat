@@ -25,7 +25,7 @@ export function preparePiikShareOverlay(source, out, Replace) {
     }
     patch('internal/app/nativehost/session_test.go', [['func TestMain(tests *testing.M) {', 'func TestMain(tests *testing.M) {\n\tif os.Getenv("PIIK_NATIVEHOST_PIPE_FIXTURE") == "platform-audio" { runPlatformAudioFixture(); os.Exit(0) }']]);
     patch('internal/app/loopback/server.go', [[
-        'type NativeMediaCapabilities struct {', 'type NativeMediaCapabilities struct {\n\tIndependentAudio bool `json:"independentAudio,omitempty"`',
+        'type NativeMediaCapabilities struct {', 'type NativeMediaCapabilities struct {\n\tEncodedRelayOnly bool `json:"encodedRelayOnly,omitempty"`\n\tIndependentAudio bool `json:"independentAudio,omitempty"`',
     ]]);
     patch('internal/app/nativecapture/probe.go', [
         ['type Capabilities struct {', 'type Capabilities struct {\n\tIndependentAudio bool `json:"independentAudio,omitempty"`'],
@@ -36,7 +36,7 @@ export function preparePiikShareOverlay(source, out, Replace) {
     ]);
     patch('internal/app/app.go', [
         ['Video:                        summary.Video,',
-            'IndependentAudio:             capabilities.Platform == "windows" && capabilities.IndependentAudio,\n\t\t\tVideo:                        summary.Video,'],
+            'EncodedRelayOnly:             capabilities.Platform == "windows",\n\t\t\tIndependentAudio:             capabilities.Platform == "windows" && capabilities.IndependentAudio,\n\t\t\tVideo:                        summary.Video,'],
         ['MaxVideoBitrate:              nativecapture.MaxVideoBitrate,',
             'MaxVideoBitrate:              nativecapture.ScreenShareVideoBitrateLimit,'],
     ]);
@@ -51,6 +51,7 @@ export function preparePiikShareOverlay(source, out, Replace) {
 \t\treturn nativehost.QualityProfile{}
 \t}
 \tsettings.MaxBitrate = min(settings.MaxBitrate, nativecapture.ScreenShareVideoBitrateLimit)`],
+        ['Relay: &mediaedge.RelayOptions{CaptureProcess: session.captureProcess, Capabilities: session.capabilities},', '// Platform relays forward only the existing representation.'],
         ['case "capture-options":', 'case "platform-audio-sources", "platform-share-status":\n\t\treturn session.platformRequest(ctx, envelope, payload)\n\tcase "capture-options":'],
         ['case "start-share":', 'case "start-share", "platform-start-share":'],
         ['request.Codec != "h264" && request.Codec != "vp8"', 'request.Codec != "h264" && request.Codec != "vp8" && request.Codec != "av1"'],

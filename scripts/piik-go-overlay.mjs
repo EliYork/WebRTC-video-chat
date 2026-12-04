@@ -37,18 +37,31 @@ export function preparePiikGoOverlay(source, out) {
                 ],
             ],
         ],
+        ['app/routes.go', [
+            ['sendJSON(writer, http.StatusCreated, s.createRoomResponse(created))\n}\n\n// authorizedRoomHostToken', 'writer.Header().Set("X-Piik-Media-Budget", "1")\n\tsendJSON(writer, http.StatusCreated, s.createRoomResponse(created))\n}\n\n// authorizedRoomHostToken'],
+        ]],
+        ['protocol/types.go', [
+            ['type RoutePolicy struct {', 'type RoutePolicy struct {\n\tHostCopyLimit int `json:"hostCopyLimit,omitempty"`'],
+            ['func (v *RoutePolicy) UnmarshalJSON', 'func (v RoutePolicy) MarshalJSON() ([]byte,error) { type wire RoutePolicy; v.HostCopyLimit = 0; return json.Marshal(wire(v)) }\n\nfunc (v *RoutePolicy) UnmarshalJSON'],
+            ['return present.require("peerOnly",', 'if v.HostCopyLimit < 0 || v.HostCopyLimit > MaxEndpointMediaCopyCapacity { return ErrEndpointMediaCopyCapacity }; return present.require("peerOnly",'],
+        ]],
         [
             'route/api.go',
             [
-                ['QualityConvergenceEnabled bool', 'QualityConvergenceEnabled bool\n\t// PerViewerSfuQualityFallback permits a trial for one degraded host edge.\n\tPerViewerSfuQualityFallback bool'],
-                ['qualityConvergenceEnabled bool', 'qualityConvergenceEnabled bool\n\tperViewerSfuQualityFallback bool'],
+                ['QualityConvergenceEnabled bool', 'HostCopyLimit int\n\tQualityConvergenceEnabled bool\n\t// PerViewerSfuQualityFallback permits a trial for one degraded host edge.\n\tPerViewerSfuQualityFallback bool'],
+                ['qualityConvergenceEnabled bool', 'hostCopyLimit int\n\tqualityConvergenceEnabled bool\n\tperViewerSfuQualityFallback bool'],
             ],
         ],
         [
             'route/controller.go',
-            [['qualityConvergenceEnabled:       options.QualityConvergenceEnabled && !options.SfuOnly,',
-                'qualityConvergenceEnabled:       options.QualityConvergenceEnabled && !options.SfuOnly,\n\t\tperViewerSfuQualityFallback:     options.PerViewerSfuQualityFallback,']],
+            [['capacity := c.effectiveCapacity(input.EffectiveDownstreamCapacity)', 'capacity := c.effectiveCapacity(input.EffectiveDownstreamCapacity)\n\tif input.Role == protocol.RoleHost && c.hostCopyLimit > 0 { capacity = min(capacity,c.hostCopyLimit) }'],
+            ['qualityConvergenceEnabled:       options.QualityConvergenceEnabled && !options.SfuOnly,',
+                'hostCopyLimit: options.HostCopyLimit,\n\t\tqualityConvergenceEnabled:       options.QualityConvergenceEnabled && !options.SfuOnly,\n\t\tperViewerSfuQualityFallback:     options.PerViewerSfuQualityFallback,']],
         ],
+        ['route/candidates.go', [
+            ['if copies+1 <= protocol.EndpointMediaCopyLimit', 'if (c.hostCopyLimit == 0 || copies+1 <= producer.effectiveDownstreamCapacity) && copies+1 <= protocol.EndpointMediaCopyLimit'],
+            ['slices.Contains(c.descendantsOf(childPeerID), parent.peerID) ||', 'c.hostCopyLimit > 0 && parent.peerID != c.hostPeerID && (c.depth(parent.peerID) > 2 || len(c.descendantsOf(childPeerID)) > 0) ||\n\t\t\tslices.Contains(c.descendantsOf(childPeerID), parent.peerID) ||'],
+        ]],
         [
             'route/quality.go',
             [
@@ -69,7 +82,9 @@ func (c *Controller) hostFanoutNeedsSfuRelief(nowMs int64) bool {`],
         ],
         [
             'signal/router.go',
-            [['QualityConvergenceEnabled: routePolicy != nil && routePolicy.TopologyOptimization,',
+            [['EndpointMediaCopyCapacity: r.capacity,', 'EndpointMediaCopyCapacity: r.capacity,\n\t\tHostCopyLimit: hostLimit,'],
+             ['routePolicy := host.routePolicy', 'routePolicy := host.routePolicy\n\thostLimit := 0\n\tif routePolicy != nil && routePolicy.HostCopyLimit > 0 { hostLimit = min(r.capacity, routePolicy.HostCopyLimit) }'],
+             ['QualityConvergenceEnabled: routePolicy != nil && routePolicy.TopologyOptimization,',
                 'QualityConvergenceEnabled: routePolicy != nil && routePolicy.TopologyOptimization,\n\t\tPerViewerSfuQualityFallback: routePolicy != nil && !routePolicy.PeerOnly && routePolicy.TopologyOptimization,']],
         ],
     ]);

@@ -53,3 +53,25 @@ func TestPlatformKeepsPeerOnlyViewerOnDirectRoute(t *testing.T) {
 	noOperation(t, routes.Reconcile(103).Operation)
 	eq(t, edgeOf(t, routes, A).ConnectionID, "a_from_host")
 }
+
+func TestPlatformHostCapIncludesOverlapAndLimitsRelayDepth(t *testing.T) {
+	routes := newController(3, Options{HostCopyLimit: 1})
+	addViewer(routes, A, 2, nil)
+	addViewer(routes, B, 2, nil)
+	addViewer(routes, C, 0, nil)
+	routes.hydrateEdge(A, peerEdge(HOST, "a_from_host"))
+	if routes.targetFits(HOST, B) || routes.planCandidate(B, CandidateTuple{Kind: UpstreamPeer, ParentPeerID: HOST, Transport: TransportDirect}) != nil {
+		t.Fatal("user copy ceiling must also hold during preparation")
+	}
+	direct := CandidateTuple{Kind: UpstreamPeer, ParentPeerID: A, Transport: TransportDirect}
+	plan := routes.planCandidate(B, direct)
+	if plan == nil || !routes.candidateValid(B, *plan, nil) {
+		t.Fatal("first viewer relay hop should fit")
+	}
+	routes.hydrateEdge(B, peerEdge(A, "b_from_a"))
+	direct.ParentPeerID = B
+	plan = routes.planCandidate(C, direct)
+	if plan != nil && routes.candidateValid(C, *plan, nil) {
+		t.Fatal("second viewer relay hop must not fit")
+	}
+}

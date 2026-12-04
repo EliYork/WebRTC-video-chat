@@ -38,6 +38,7 @@ export function createPiikMediaGateway({
     const operations = new Set();
     const cleanups = new Set();
     const revisions = new WeakMap();
+    const probeTimes = new WeakMap();
     let closed = false;
     const sameOwner = (a, b) =>
         a &&
@@ -62,9 +63,26 @@ export function createPiikMediaGateway({
                 socket.emit('piik:shares', snapshot(socket));
         }
     };
+    // One native receiving control per device currently owns all assist slots.
+    // Existing publication and in-flight publication always take precedence.
+    const setCapacity = (c, count) => {
+        clearTimeout(c.capacityExpiry);
+        if (c.assistSlots !== count && c.authenticated && c.ws.readyState === WebSocket.OPEN) {
+            c.ws.send(JSON.stringify({ type: 'relay-capacity', downstreamEdges: count }));
+        }
+        c.assistSlots = count;
+        if (count) {
+            c.capacityExpiry = setTimeout(() => setCapacity(c, 0), 65000);
+            c.capacityExpiry.unref?.();
+        }
+    };
+    const revokeAssist = socket => {
+        for (const c of connections.values()) if (c.socket === socket && c.assistSlots) setCapacity(c, 0);
+    };
     const closeConnection = (connection) => {
         if (!connections.delete(connection.id)) return;
         clearTimeout(connection.timer);
+        clearTimeout(connection.capacityExpiry);
         connection.ws.close(
             1000,
             connection.role === 'viewer' ? 'viewer-left' : 'share-ended'
@@ -218,6 +236,9 @@ export function createPiikMediaGateway({
                         })
                     );
             }
+            if (role === 'viewer' && (message.type === 'authenticated' || message.type === 'route-update' && message.phase === 'active')) {
+                connection.activeUpstream = (message.routeAssignment || message.assignment)?.upstream?.kind !== 'none';
+            }
             socket.emit('piik:message', { sessionId: connection.id, message });
             if (message.type === 'room-closed' || (message.type === 'error' && !connection.authenticated)) fail();
         });
@@ -259,6 +280,9 @@ export function createPiikMediaGateway({
             const routeMode = input.routeMode ?? 'p2p';
             if (routeMode !== 'p2p' && routeMode !== 'auto') throw new Error('invalid-route-mode');
             const routePolicy = { peerOnly: routeMode === 'p2p', topologyOptimization: routeMode === 'auto', natPrediction: false };
+            const limit = input.copyLimit ?? 3;
+            if (!Number.isInteger(limit) || limit < 1 || limit > 3) throw new Error('invalid-copy-limit');
+
             const quality = protocol.qualitySettingsSchema.parse(input.quality);
             if (
                 quality.resolution.width > 8192 ||
@@ -267,6 +291,7 @@ export function createPiikMediaGateway({
                 quality.maxBitrate > 60000000
             )
                 throw new Error('quality-out-of-range');
+            revokeAssist(socket);
             const reservation = { revision };
             const operation = (async () => {
                 if (routeMode === 'auto' && !(await getCapabilities()).sfu)
@@ -287,6 +312,8 @@ export function createPiikMediaGateway({
                     body = await response.json();
                     const room = protocol.createRoomResponseSchema.parse(body);
                     const grant = new URLSearchParams(new URL(room.inviteUrl).hash.slice(1)).get('v');
+                    if (response.headers.get('X-Piik-Media-Budget') === '1') routePolicy.hostCopyLimit = limit;
+                    else if (limit < 3) throw new Error('媒体服务升级后可设置副本上限');
                     if (!grant) throw new Error('piik-room-invite-missing');
                     if (
                         closed ||
@@ -342,6 +369,35 @@ export function createPiikMediaGateway({
         const connection = connections.get(input.sessionId);
         if (!connection || connection.socket !== socket || !current(connection))
             throw new Error('media-session-denied');
+        if (input.action === 'assist-probe') {
+            if (!connection.share.routePolicy.hostCopyLimit || connection.role !== 'viewer' || !connection.authenticated || pending.has(socket) ||
+                [...connections.values()].some(c => c.socket === socket && (c.role === 'host' || c.assistSlots)) ||
+                ![...connections.values()].some(c => c !== connection && c.share === connection.share && c.role === 'viewer' && !c.activeUpstream))
+                return { permitted: false };
+            const now = Date.now();
+            if (input.chunk === undefined) {
+                if (now - (probeTimes.get(socket) || 0) < 600000) return { permitted: false };
+                probeTimes.set(socket, now);
+                connection.probe = { next: 0, until: now + 3000 };
+                return { permitted: true };
+            }
+            if (!connection.probe || now > connection.probe.until || input.chunk !== connection.probe.next ||
+                input.chunk >= 5 || !Buffer.isBuffer(input.data) || input.data.length !== [8192, 16384, 32768, 65536, 65536][input.chunk]) return { permitted: false };
+            connection.probe.next++;
+            return { permitted: true };
+        }
+        if (input.action === 'assist-budget') {
+            if (connection.role !== 'viewer' || !connection.authenticated) throw new Error('viewer-session-required');
+            const { limit, availableKbps, copyKbps } = input;
+            if (![limit, availableKbps, copyKbps].every(Number.isSafeInteger) || limit < 0 || limit > 3 ||
+                availableKbps < 0 || availableKbps > 1000000 || copyKbps < 1 || copyKbps > 1000000) throw new Error('invalid-assist-budget');
+            const hasDemand = [...connections.values()].some(c => c.share === connection.share && c.role === 'viewer' && c !== connection);
+            const occupied = pending.has(socket) || [...connections.values()].some(c => c.socket === socket &&
+                c !== connection && (c.role === 'host' || c.assistSlots > 0));
+            const slots = connection.share.routePolicy.hostCopyLimit && hasDemand && !occupied ? Math.min(limit, Math.floor(availableKbps / copyKbps)) : 0;
+            setCapacity(connection, slots);
+            return { slots };
+        }
         if (input.action === 'close') {
             if (connection.role === 'host') stop(connection.share);
             else closeConnection(connection);

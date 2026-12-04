@@ -6,6 +6,10 @@ import { HostSfuRoute } from './.deps/upstream/src/client/media/host-sfu-route';
 import { ViewerSfuRoute } from './.deps/upstream/src/client/media/viewer-sfu-route';
 import { ViewerQualityEvidenceReporter } from './.deps/upstream/src/client/media/viewer-quality-evidence';
 import { senderQualityEvidenceFromSnapshot, sfuPublisherQualityEvidenceFromMetrics } from './.deps/upstream/src/client/media/sender-quality-evidence';
+import { NativeCapableViewerPeer } from './.deps/upstream/src/client/native/native-viewer-peer';
+import { NativeClient } from './.deps/upstream/src/client/native/client';
+import { createOpaqueId } from './.deps/upstream/src/client/lib/opaque-id';
+import { ViewerRelay } from './.deps/upstream/src/client/webrtc/viewer-relay';
 import { ViewerPeer } from './.deps/upstream/src/client/webrtc/viewer-peer';
 import { decodeServerMessage } from './.deps/upstream/src/shared/protocol';
 import { NativeSenderPeer } from './.deps/upstream/src/client/native/native-sender-peer';
@@ -53,12 +57,33 @@ function createRuntime({
     onWarning,
     onRouteEvent,
     onDiagnosticFailure,
+    getVoiceQuality,
     onPublicationFailure,
 }: any) {
     let socket: any;
     let session: any;
     let epoch = 0;
     let local: any;
+    let nativeWatcher: object | null = null;
+    const desktop = (globalThis as any).EliYorkDesktop;
+    const copySetting = document.querySelector<HTMLSelectElement>('[data-media-copies]');
+    const assistSetting = document.querySelector<HTMLInputElement>('[data-media-assist]');
+    const readSetting = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+    const copyLimit = () => Number(copySetting?.value || readSetting('voice-media-copies')) || 3;
+    if (copySetting) copySetting.value = ['1','2','3'].includes(readSetting('voice-media-copies') || '') ? readSetting('voice-media-copies')! : '3';
+    if (assistSetting) {
+        assistSetting.closest<HTMLElement>('label')!.hidden = !desktop?.getMediaNetwork;
+        assistSetting.checked = readSetting('voice-media-assist') === 'true';
+    }
+    const savePreference = () => {
+        try {
+            localStorage.setItem('voice-media-copies', String(copyLimit()));
+            localStorage.setItem('voice-media-assist', String(assistSetting?.checked === true));
+        } catch { /* Session controls still apply. */ }
+        for (const edge of watchers.values()) edge.refreshAssist?.(true);
+    };
+    copySetting?.addEventListener('change', savePreference);
+    assistSetting?.addEventListener('change', savePreference);
     let desired: { stream: MediaStream; options: any; codecPrimary?: BrowserVideoCodecPreference['primary'];
         webSize?: Pick<MediaTrackSettings, 'width' | 'height'> } | null = null;
     let captureRoom: string | undefined;
@@ -114,6 +139,29 @@ function createRuntime({
             onPublicationFailure?.(message);
         }
     );
+    // Learn only from our own active, healthy media on a confirmed interface.
+    // Adapter traffic bounds media samples; unrelated traffic cannot train capacity upward.
+    const historyKey = 'voice-relay-network-history';
+    let lastLearn = 0, nextProbe = 0;
+    const history = () => {
+        try {
+            const rows = JSON.parse(readSetting(historyKey) || '[]');
+            return Array.isArray(rows) ? rows.filter(r => r && Number.isFinite(r.kbps) && r.time > Date.now() - 7 * 86400000 && r.time <= Date.now()).slice(-359) : [];
+        } catch { return []; }
+    };
+    const learn = async (owner: any) => {
+        if (owner !== local || !assistSetting?.checked || !desktop?.getMediaNetwork || Date.now() - lastLearn < 30000) return;
+        lastLearn = Date.now();
+        const paths = [...owner.peers.values()].map(p => (p as HostMediaPeer).getSnapshot());
+        if (owner.sfuMetrics) paths.push(owner.sfuMetrics);
+        if (!paths.length || paths.some(s => s.connectionState !== 'connected' || !s.metrics.bitrateKbps ||
+            s.metrics.sampleTimestampMs === null || Math.abs(Date.now() - s.metrics.sampleTimestampMs) > 8000 ||
+            getVoiceQuality?.()?.status !== 'good' || s.metrics.nativeEdgeQualityState === 'degraded' || s.metrics.qualityLimitationReason === 'bandwidth')) return;
+        const net = await desktop.getMediaNetwork().catch(() => null);
+        if (owner !== local || !assistSetting.checked || !net?.loadKbps) return;
+        const kbps = Math.floor(Math.min(net.loadKbps, paths.reduce((sum, s) => sum + (s.metrics.bitrateKbps || 0), 0)));
+        try { localStorage.setItem(historyKey, JSON.stringify([...history(), { net: net.key, time: Date.now(), kbps }])); } catch { /* optional */ }
+    };
     const send = (edge: any, message: any) => {
         if (edge.closed) return false;
         void request({ action: 'send', sessionId: edge.id, message }).catch((error) => {
@@ -132,6 +180,7 @@ function createRuntime({
     const dispose = (edge: any) => {
         if (!edge || edge.closed) return;
         edge.closed = true;
+        edge.releaseViewer?.();
         window.clearTimeout(edge.frameDeadline);
         if (watchers.get(edge.shareId) === edge) watchers.delete(edge.shareId);
         if (!edge.id) return;
@@ -204,6 +253,7 @@ function createRuntime({
             ) : undefined,
             onSenderUpdate: (metrics, revision, generation) => {
                 edge.sfuMetrics = sfuSnapshot(metrics);
+                void learn(edge);
                 const evidence = sfuPublisherQualityEvidenceFromMetrics(metrics, revision, generation);
                 if (evidence) send(edge, evidence);
             },
@@ -247,6 +297,7 @@ function createRuntime({
                 },
                 onPromotedUpdate: (peer, snapshot) => {
                     observeDiagnostic(peer, snapshot);
+                    void learn(edge);
                     if (sfu && edge.peers.get(peer.peerId) === peer) {
                         const evidence = senderQualityEvidenceFromSnapshot(snapshot, edge.activeRevision);
                         if (evidence) send(edge, evidence);
@@ -364,6 +415,173 @@ function createRuntime({
             role: 'viewer',
             revision: 0,
         };
+        const nativeSession = createOpaqueId();
+        const controller = new AbortController();
+        let connection: Promise<NativeClient | null> | undefined;
+        let disabled = false;
+        const acquire = () => {
+            if (disabled || edge.closed || (nativeWatcher && nativeWatcher !== edge)) return Promise.resolve(null);
+            nativeWatcher = edge;
+            connection ??= NativeClient.connect({ waitForPermission: false, signal: controller.signal }).catch(() => null).then(client => {
+                if (!client || edge.closed) {
+                    disabled = true;
+                    client?.close();
+                    if (nativeWatcher === edge) nativeWatcher = null;
+                    return null;
+                }
+                return client;
+            });
+            return connection;
+        };
+        const createViewerPeer = (...args: ConstructorParameters<typeof ViewerPeer>) => desktop?.waitForNativeShare && assistSetting?.checked
+            ? new NativeCapableViewerPeer(args[0], args[1], args[2] || {}, acquire, () => { disabled = true; }, nativeSession, 3)
+            : new ViewerPeer(...args);
+        edge.releaseViewer = () => {
+            controller.abort();
+            edge.stopAssist?.();
+            void connection?.then(client => client?.close());
+            if (nativeWatcher === edge) nativeWatcher = null;
+        };
+        let relay: ViewerRelay | undefined;
+        let budgetNetwork = '';
+        let sourceKey = '', lastBudget = 0, budgetVersion = 0, granted = 0;
+        let lastGrantTime = 0, expiry: number | undefined;
+        const relayLoads = new Map<string, { rate: number; time: number; sample: number | null }>();
+        const localStop = () => {
+            window.clearTimeout(expiry);
+            relayLoads.clear();
+            relay?.dispose();
+            relay = undefined;
+            sourceKey = '';
+            budgetNetwork = '';
+            granted = 0;
+            edge.assistChildren = 0;
+            edge.assistStatus = undefined;
+            ++budgetVersion;
+        };
+        edge.stopAssist = () => {
+            const advertised = !!relay || granted > 0;
+            localStop();
+            if (advertised && !edge.closed) void request({ action: 'assist-budget', sessionId: id, limit: 0, availableKbps: 0, copyKbps: 1 }).catch(() => {});
+        };
+        let probeEstimate: { network: string; kbps: number; until: number } | undefined;
+        edge.networkChanged = () => {
+            probeEstimate = undefined;
+            edge.stopAssist();
+        };
+        const probeAvailable = async (network: string, version: number, needed: number) => {
+            if (probeEstimate?.network === network && probeEstimate.until > Date.now()) return probeEstimate.kbps;
+            if (Date.now() < nextProbe) return 0;
+            nextProbe = Date.now() + 30000;
+            const allowed = await request({ action: 'assist-probe', sessionId: id });
+            if (!allowed.permitted) return 0;
+            nextProbe = Date.now() + 600000;
+            let previous = 0, kbps = 0;
+            const sizes = [8192, 16384, 32768, 65536, 65536];
+            for (const [chunk, bytes] of sizes.entries()) {
+                if (version !== budgetVersion || edge.closed || desired || !assistSetting?.checked || getVoiceQuality?.()?.status !== 'good') return 0;
+                const data = crypto.getRandomValues(new Uint8Array(bytes));
+                const sent = performance.now();
+                const ack = await request({ action: 'assist-probe', sessionId: id, chunk, data });
+                const elapsed = performance.now() - sent;
+                if (!ack.permitted || elapsed > 180 || version !== budgetVersion) return 0;
+                const rate = Math.floor(bytes * 8 / Math.max(elapsed, 32));
+                kbps = Math.min(previous, rate);
+                if (kbps >= needed) break;
+                previous = rate;
+                if (chunk + 1 < sizes.length) await new Promise(resolve => window.setTimeout(resolve, 50));
+            }
+            probeEstimate = { network, kbps, until: Date.now() + 90000 };
+            return kbps;
+        };
+        edge.refreshAssist = async (force = false) => {
+            const binding = edge.active, source = binding?.peer.nativeSource;
+            const key = source ? source.connectionId + '/' + source.generation : '';
+            const m = binding?.metrics?.metrics;
+            if (getVoiceQuality?.()?.status !== 'good' || edge.closed || desired || !assistSetting?.checked || !desktop?.getMediaNetwork || !source?.client.health.nativeMedia.encodedRelayOnly || !binding.decoded ||
+                !m?.bitrateKbps || !Number.isFinite(m.sampleTimestampMs) || observeDiagnostic(binding, binding.metrics) > 8000 || binding.metrics.connectionState !== 'connected' ||
+                (m.intervalFreezeCount > 0 || m.packetLossPercent > 2) || (sourceKey && sourceKey !== key)) {
+                edge.stopAssist();
+                return;
+            }
+            if (force && granted > copyLimit()) {
+                granted = copyLimit();
+                relay?.updateCapacity(granted);
+            }
+            if (!force && Date.now() - lastBudget < 30000) return;
+            lastBudget = Date.now();
+            const version = ++budgetVersion;
+            const net = await desktop.getMediaNetwork().catch(() => null);
+            if (version !== budgetVersion || edge.closed) return;
+            const samples = history().filter(r => r.net === net?.key).map(r => r.kbps).sort((a,b) => a-b);
+            if (!net || !Number.isFinite(net.loadKbps) || !Number.isFinite(net.cpuBusy) || net.cpuBusy >= 0.85) { edge.stopAssist(); return; }
+            if (budgetNetwork && budgetNetwork !== net.key) { edge.networkChanged(); return; }
+            budgetNetwork = net.key;
+            const stable = samples.length >= 3 ? samples[Math.floor(samples.length / 4)] : 0;
+            const copyKbps = Math.max(256, Math.ceil(m.bitrateKbps * 1.35));
+            const relayKbps = [...relayLoads.values()].reduce((sum, row) => sum + (Date.now() - row.time < 6000 ? row.rate : 0), 0);
+            const otherLoad = Math.max(0, net.loadKbps - relayKbps);
+            const needed = (copyKbps + otherLoad + 512) / 0.7;
+            if (granted && relayKbps > 0 && probeEstimate && probeEstimate.network === net.key && probeEstimate.until > Date.now()) {
+                probeEstimate.until = Date.now() + 90000;
+            }
+            if (relayKbps > 0 && net.loadKbps > 0 && Date.now() - lastLearn >= 30000) {
+                lastLearn = Date.now();
+                const kbps = Math.floor(Math.min(relayKbps, net.loadKbps));
+                try { localStorage.setItem(historyKey, JSON.stringify([...history(), { net: net.key, time: lastLearn, kbps }])); } catch { /* optional */ }
+            }
+            const useHistory = stable >= needed;
+            const estimate = useHistory ? stable : await probeAvailable(net.key, version, needed).catch(() => 0);
+            if (version !== budgetVersion || edge.closed) return;
+            if (!estimate) { edge.stopAssist(); return; }
+            const availableKbps = Math.max(0, Math.floor(estimate * 0.7 - otherLoad - 512));
+            if (!relay) {
+                relay = new ViewerRelay(edge.ice, edge.quality, {
+                    sendSignal: (targetPeerId, payload) => send(edge, { type: 'signal', targetPeerId, payload }),
+                    onSenderUpdate: snapshot => {
+                        if (snapshot.metrics.nativeEdgeQualityState === 'degraded') { edge.stopAssist(); return; }
+                        for (const [id, load] of relayLoads) if (id !== snapshot.connectionId && Date.now() - load.time > 6000) relayLoads.delete(id);
+                        if (snapshot.connectionState !== 'connected' || snapshot.metrics.qualityLimitationReason === 'bandwidth' || !Number.isFinite(snapshot.metrics.sampleTimestampMs)) {
+                            relayLoads.delete(snapshot.connectionId);
+                            return;
+                        }
+                        if (relayLoads.get(snapshot.connectionId)?.sample === snapshot.metrics.sampleTimestampMs) return;
+                        relayLoads.set(snapshot.connectionId, { sample: snapshot.metrics.sampleTimestampMs, rate: snapshot.metrics.bitrateKbps || 0, time: Date.now() });
+                    },
+                    onPreparedChildFailed: (rev, cid) => reportFailed(edge, rev, 'prepare', cid),
+                    onPreparedChildConnected: (revision, connectionId) => send(edge, { type: 'route-transport-connected', revision, connectionId }),
+                }, copyLimit(), false, {
+                    requiresStream: false,
+                    create: (child, cid, events, candidate) => {
+                        if (!assistSetting.checked || candidate?.qualityProbe || edge.active?.peer.nativeSource?.connectionId !== source.connectionId || edge.active?.peer.nativeSource?.generation !== source.generation) throw Error('原生转发来源已失效');
+                        return new NativeSenderPeer(child, cid ?? createOpaqueId(), source.sessionId, edge.ice, false, source.client, events,
+                            source.codec, { connectionId: source.connectionId, getProfile: () => edge.quality,
+                                format: () => ({ width: m.frameWidth, height: m.frameHeight }) }, (candidate?.connectionAttempt?.current ?? 1) > 1);
+                    },
+                });
+                sourceKey = key;
+            }
+            try {
+                // The upstream may send prepare before the Socket.IO acknowledgement.
+                // Its issued assignment is already bounded by the server-side reservation.
+                granted = Math.min(useHistory ? copyLimit() : 1, Math.floor(availableKbps / copyKbps));
+                relay.updateCapacity(granted);
+                lastGrantTime = Date.now();
+                const result = await request({ action: 'assist-budget', sessionId: id, limit: useHistory ? copyLimit() : 1, availableKbps, copyKbps });
+                if (version !== budgetVersion || edge.closed) return;
+                granted = result.slots;
+                lastGrantTime = Date.now();
+                relay?.updateCapacity(granted);
+                window.clearTimeout(expiry);
+                if (granted) expiry = window.setTimeout(edge.stopAssist, 60000);
+                edge.assistStatus = { slots: granted, availableKbps, copyKbps, basis: useHistory ? '同网络历史' : '近期小流量探测' };
+            } catch { if (version === budgetVersion) edge.stopAssist(); }
+        };
+        const prepareChild = (candidate: PreparedRouteCandidate | null, children?: readonly string[], rev?: number) => {
+            if (!candidate || rev === undefined) { relay?.discardPreparedChild(); return; }
+            if (!granted || Date.now() - lastGrantTime > 60000 || !children || children.length > granted ||
+                !relay?.prepareChild(rev, candidate, children)) reportFailed(edge, rev, 'prepare', candidate.connectionId);
+        };
         const emitStream = (binding: any) =>
             onRemoteStream?.({
                 peerId: share.peerId,
@@ -410,7 +628,7 @@ function createRuntime({
                 qualityProbe: candidate?.qualityProbe || sfuIncumbent ? new P2pQualityProbe() : null,
                 qualityResult: 'pending',
             };
-            const peer = new ViewerPeer(
+            const peer = createViewerPeer(
                 edge.ice as IceConfig,
                 {
                     sendSignal: (targetPeerId, payload) =>
@@ -460,6 +678,7 @@ function createRuntime({
                                 snapshot.metrics.intervalFramesDecoded === 0 && binding.decoded) expectFrames(edge);
                             verifyFrames(edge, snapshot.metrics);
                             edge.metrics = snapshot;
+                            void edge.refreshAssist();
                             edge.evidence?.offer(snapshot, binding.revision, binding.decoded &&
                                 snapshot.connectionState === 'connected' && document.visibilityState === 'visible');
                         }
@@ -509,11 +728,13 @@ function createRuntime({
             if (next.upstream.kind === 'peer') {
                 const upstream = next.upstream;
                 edge.parentPeerId = upstream.peerId;
+                if (edge.active && edge.active.parentPeerId !== upstream.peerId) edge.stopAssist();
                 if (
                     edge.pending &&
                     edge.pending.parentPeerId === upstream.peerId &&
                     edge.pending.revision === revision
                 ) {
+                    edge.stopAssist();
                     edge.active?.peer.dispose();
                     edge.active = edge.pending;
                     edge.pending = null;
@@ -526,6 +747,7 @@ function createRuntime({
                     edge.active?.parentPeerId !== upstream.peerId ||
                     (connectionId && edge.active?.connectionId !== connectionId)
                 ) {
+                    edge.stopAssist();
                     edge.active?.peer.dispose();
                     edge.pending?.peer.dispose();
                     edge.pending = null;
@@ -543,6 +765,7 @@ function createRuntime({
                     }
                 } else edge.active.revision = revision;
             } else {
+                edge.stopAssist();
                 edge.active?.peer.dispose();
                 edge.active = null;
                 edge.pending?.peer.dispose();
@@ -552,10 +775,16 @@ function createRuntime({
             }
             return false;
         }
+        const activateChildren = (revision: number, children: readonly string[]) => {
+            relay?.activateChildren(revision, children);
+            edge.assistChildren = Math.min(granted, children.length);
+        };
         function enableForwarding() {
             edge.evidence = new ViewerQualityEvidenceReporter(message => send(edge, message));
             edge.sfu = new ViewerSfuRoute(edge.selfPeerId, {
                 send: message => send(edge, message),
+                prepareChild,
+                activateChildren: (children, revision) => activateChildren(revision, children),
                 preparePeer: (next, revision, candidate) => {
                     edge.pending?.peer.dispose();
                     edge.pending = next?.upstream.kind === 'peer' && candidate && revision !== undefined
@@ -569,6 +798,7 @@ function createRuntime({
                 qualityProbeEligible: () => Boolean(edge.active?.decoded && document.visibilityState === 'visible'),
                 onSfuStream: (stream, next, _replacement, revision) => {
                     if (edge.closed) return;
+                    edge.stopAssist();
                     edge.active?.peer.dispose();
                     edge.active = null;
                     const binding = edge.activeSfu ?? { sfu: true };
@@ -606,6 +836,7 @@ function createRuntime({
         edge.receive = (message: ServerMessage) => {
             if (message.type === 'authenticated') {
                 edge.ice = message.iceConfig;
+                edge.quality = message.qualitySettings;
                 if (!edge.sfu && message.routePolicy && !message.routePolicy.peerOnly) enableForwarding();
                 if (message.routeAssignment.upstream.kind !== 'sfu')
                     assignment(message.routeRevision, message.routeAssignment, message.connectionId);
@@ -617,8 +848,13 @@ function createRuntime({
                     edge.revision = message.revision;
                     return;
                 }
-                if (message.phase === 'active')
+                if (message.phase === 'active') {
+                    activateChildren(message.revision, message.assignment.childPeerIds);
                     assignment(message.revision, message.assignment);
+                } else if (message.assignment.childPeerIds.includes(message.candidate.childPeerId)) {
+                    edge.revision = message.revision;
+                    prepareChild(message.candidate, message.assignment.childPeerIds, message.revision);
+                }
                 else if (
                     message.assignment.upstream.kind === 'peer' &&
                     message.candidate.childPeerId === edge.selfPeerId
@@ -659,10 +895,16 @@ function createRuntime({
                         b?.connectionId === message.payload.connectionId &&
                         b.parentPeerId === message.fromPeerId
                 );
-                void binding?.peer.acceptSignal(
+                if (!binding) {
+                    void relay?.acceptSignal(message.fromPeerId, message.payload, edge.revision);
+                    return;
+                }
+                void binding.peer.acceptSignal(
                     message.fromPeerId,
                     message.payload
                 );
+            } else if (message.type === 'restart-request') {
+                void relay?.recover(message.fromPeerId, message.connectionId, message.rebuild);
             } else if (
                 message.type === 'route-status' &&
                 message.state === 'failed'
@@ -757,6 +999,7 @@ function createRuntime({
         attachSocket(next: any) {
             if (socket === next) return;
             const networkChanged = () => {
+                for (const edge of watchers.values()) edge.networkChanged?.();
                 window.clearTimeout(networkTimer);
                 networkTimer = window.setTimeout(() => {
                     if (!session || !socket?.connected) return;
@@ -872,6 +1115,10 @@ function createRuntime({
                 ? desired.webSize : captureSettings;
             captureRoom = session?.roomId;
             desired = { stream, options, codecPrimary, webSize: { width: settings.width, height: settings.height } };
+            for (const edge of watchers.values()) {
+                if (edge.assistChildren > 0) onRouteEvent?.({ 来源: 'Piik', event: 'relay-withdraw', reason: 'own-share-start', 下游数量: edge.assistChildren });
+                edge.stopAssist?.();
+            }
             const native = nativeCapture.get(stream);
             const quality = native?.profile || {
                 resolution: webScreenSize(options.resolutionPreset, settings, options.frameRate || 60),
@@ -886,7 +1133,7 @@ function createRuntime({
                 if (token !== epoch || version !== publicationVersion) throw new Error('Piik 分享已取消');
             }
             const routeMode = options.routeMode === 'auto' ? 'auto' : 'p2p';
-            const result = await request({ action: 'publish', routeMode, quality });
+            const result = await request({ action: 'publish', routeMode, quality, copyLimit: copyLimit() });
             if (token !== epoch || version !== publicationVersion) {
                 void request({ action: 'close', sessionId: result.sessionId }).catch(() => {});
                 throw new Error('Piik 分享已取消');
@@ -1005,6 +1252,11 @@ function createRuntime({
             for (const edge of [...edges.values()])
                 if (edge.peerId === peerId) dispose(edge);
         },
+        getAssistDiagnostics: () => [...watchers.values()].filter(edge => edge.assistStatus).map(edge => ({
+                允许副本数: edge.assistStatus.slots, 已分配副本数: edge.assistChildren || 0,
+                可分配预算_kbps: edge.assistStatus.availableKbps, 单路预计_kbps: edge.assistStatus.copyKbps,
+                预算依据: edge.assistStatus.basis,
+            })),
         snapshot: () => ({
             provider: 'piik',
             route: local?.sfuMetrics ? 'sfu' : 'p2p',
@@ -1013,7 +1265,7 @@ function createRuntime({
             原生采集: nativeCapture.captureDiagnostics(),
             viewing: watchers.size,
             sfu: !!local?.sfuMetrics,
-            relay: false,
+            relay: [...watchers.values()].some(edge => edge.assistChildren > 0),
             received: [...edges.values()]
                 .filter((e) => e.role === 'viewer')
                 .map((e) => ({
@@ -1044,7 +1296,8 @@ function createRuntime({
             }
             const edge = [...watchers.values()].find((e) => e.peerId === peerId && !e.closed);
             const binding = edge?.activeSfu ?? edge?.active;
-            return binding?.metrics ? [{ 序号: 1, ...diagnostic(binding, binding.metrics, false, false, !!binding.sfu) }] : [];
+            return binding?.metrics ? [{ 序号: 1, ...diagnostic(binding, binding.metrics, false, false, !!binding.sfu),
+                ...(binding.peer?.nativeSource ? { 统计来源: 'Piik 原生观看，本地播放桥接统计' } : {}) }] : [];
         },
         usesServer: () => false,
         getRemoteSource: () => null,

@@ -251,6 +251,7 @@
             };
             panels.set(tile, state);
             state.visibilityChanged = () => {
+                state.beforeSwitch = null;
                 state.presentation = null;
                 state.playbackBaseline = null;
                 state.dropBaseline = null;
@@ -259,6 +260,7 @@
             global.document.dispatchEvent?.(new global.CustomEvent('voice:share-started', { detail: { tile, isLocal: source.isLocal } }));
             panel.addEventListener('toggle', () => {
                 if (!panel.open && !state.autoSampling) {
+                    state.beforeSwitch = null;
                     stopFrames(state);
                     state.playbackBaseline = null;
                     state.presentation = null;
@@ -267,6 +269,9 @@
             });
         }
         if (state.sourceStream !== source.stream || state.sourcePc !== source.pc || state.sourceVideo !== source.video) {
+            if (!source.isLocal && !global.document.hidden && state.frameOwner && !state.video?.paused && state.presentation) {
+                state.beforeSwitch = state.presentation.timestamp;
+            }
             state.cancelPending?.();
             stopFrames(state);
             state.busy = false;
@@ -312,6 +317,13 @@
                     state.frameOwner = null;
                     state.frameCallback = null;
                     return;
+                }
+                if (state.beforeSwitch != null) {
+                    if (!global.document.hidden && !video.paused && timestamp >= state.beforeSwitch) {
+                        state.switchGap = rounded(timestamp - state.beforeSwitch);
+                        state.switchTime = new Date().toISOString();
+                    }
+                    state.beforeSwitch = null;
                 }
                 // Both endpoints of a rate use callback time, never collector
                 // time. Visibility changes discard the background counter jump.
@@ -403,6 +415,7 @@
                 高: number(source.video?.videoHeight),
                 提交合成器帧率: displayedFps,
                 区间播放丢帧: dropped,
+                ...(state.switchTime ? { 最近换流前后帧间隔_ms: state.switchGap, 换流首帧时间: state.switchTime } : {}),
                 播放采样间隔_ms: displayedFps === null ? null : rounded(presentationWindow),
                 播放丢帧采样间隔_ms: dropped === null ? null : rounded(dropWindow),
                 最近帧解码准备_ms: presentation?.decodeReadyMs ?? null,

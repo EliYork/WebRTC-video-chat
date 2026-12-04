@@ -33,6 +33,7 @@
         onCopyRoomLink = () => {},
         getRoomUrl = (roomId) => `/room/${roomId}`,
         isLocalMember = () => false,
+        getLocalMediaState = () => ({}),
         getMemberTileToggle = () => undefined,
         logger = global.console,
     } = {}) => {
@@ -244,6 +245,7 @@
             MEMBER_BOOLEAN_FIELDS.forEach((field) => {
                 normalized[field] = member?.[field] === true;
             });
+            if (isLocalMember(member)) Object.assign(normalized, getLocalMediaState());
             return normalized;
         };
 
@@ -507,6 +509,7 @@
             hasRoom,
             init,
             renderPresence,
+            refreshLocalMedia: () => renderPresence(presenceSnapshot),
             setConnectionState,
             setSpeaking,
             setViewingRoom,

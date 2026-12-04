@@ -28,7 +28,7 @@
             const live = new Set();
             for (const entry of sources) {
                 const track = entry.enabled && entry.stream?.getAudioTracks?.()
-                    .find((item) => item.readyState === 'live' && item.enabled !== false && !item.muted);
+                    .find((item) => item.readyState === 'live' && item.enabled !== false && !item.muted && !entry.excludedTrackIds?.includes(item.id));
                 if (!track) { release(entry.id); continue; }
                 live.add(entry.id);
                 let meter = meters.get(entry.id);
