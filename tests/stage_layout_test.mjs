@@ -117,10 +117,15 @@ test('hidden local screen preview remains a share; distinct camera preview is si
     let stopped = 0; const camera = { readyState: 'live', stop() { stopped++; } };
     Object.assign(f.state.get('local-video'), { cameraOn: true, cameraStream: { getVideoTracks: () => [camera] } });
     f.runtime.sync(); assert.equal(f.runtime.snapshot().mode, 'sharing');
+    assert.equal(f.members.querySelector('.stage-member-proxy').hidden, false);
     const preview = f.members.querySelector('video'); assert.equal(preview.muted, true);
     assert.equal(preview.srcObject.tracks[0], camera); assert.deepEqual(preview.srcObject.getAudioTracks(), []);
     const stream = preview.srcObject; f.runtime.sync(); assert.equal(preview.srcObject, stream);
     f.state.get('local-video').cameraOn = false; f.runtime.sync();
+    assert.equal(f.members.querySelector('.stage-member-proxy').hidden, true);
+    assert.equal(f.root.classList.contains('has-share-members'), false);
+    f.add('friend'); f.runtime.sync();
+    assert.equal(f.root.classList.contains('has-share-members'), true);
     assert.equal(preview.srcObject, null); assert.equal(stopped, 0);
     assert.equal(local.querySelector('video').srcObject, null, 'preview stays hidden');
 });

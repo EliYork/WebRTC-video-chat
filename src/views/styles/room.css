@@ -271,27 +271,6 @@
     color: #a66a21;
 }
 
-.member-toggle-tile {
-    display: inline-grid;
-    width: 17px;
-    height: 17px;
-    place-items: center;
-    padding: 0;
-    border: 1px solid rgba(216, 111, 154, 0.18);
-    border-radius: 999px;
-    background-color: rgba(255, 255, 255, 0.7);
-    color: #9d7084;
-    cursor: pointer;
-    font-size: 8px;
-    line-height: 1;
-}
-
-.member-toggle-tile:hover {
-    border-color: rgba(216, 111, 154, 0.42);
-    background-color: var(--accent-soft);
-    color: var(--accent-strong);
-}
-
 .layout-component-link-btn {
     display: inline-flex;
     align-items: center;

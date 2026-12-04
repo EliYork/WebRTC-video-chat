@@ -29,13 +29,21 @@ func (session *Session) platformRequest(ctx context.Context, envelope requestEnv
 		}{
 			response(envelope, "platform-audio-sources"), sources, nativecapture.PlatformAudioHost() != nil && session.capabilities.ProcessAudioExclusion}, nil
 	}
-	var request stopShareRequest
+	var request struct {
+		stopShareRequest
+		Percent *int `json:"percent,omitempty"`
+	}
 	if decodeStrict(payload, &request) != nil || !validIdentities(request.ShareID) {
 		return nil, protocolViolation("invalid share status request")
 	}
 	host := session.current(request.ShareID)
 	if host == nil {
 		return nil, errors.New("native share does not exist")
+	}
+	if envelope.Type == "platform-share-gain" {
+		if request.Percent == nil || !host.SetShareGain(*request.Percent) {
+			return nil, errors.New("invalid share audio gain")
+		}
 	}
 	return struct {
 		responseEnvelope

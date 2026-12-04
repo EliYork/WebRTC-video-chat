@@ -525,7 +525,7 @@ test('mobile immersive controls hide, reveal on touch and release timers and clo
     const web = f.tile.querySelector('.web-fullscreen-btn');
     await web.dispatchEvent(event('click', web));
     assert.equal(f.tile.classList.contains('is-immersive-player'), true);
-    assert.equal(f.tile.querySelector('.fullscreen-btn').getAttribute('aria-label'), '退出全屏');
+    assert.equal(f.tile.querySelector('.fullscreen-btn').getAttribute('aria-label'), '全屏');
     [...timers.values()].at(-1)();
     assert.equal(f.tile.classList.contains('player-controls-hidden'), true);
     await f.tile.dispatchEvent(event('pointerup', f.video));
@@ -536,8 +536,7 @@ test('mobile immersive controls hide, reveal on touch and release timers and clo
     assert.equal(f.video.srcObject, stream);
     await web.dispatchEvent(event('click', web));
     await f.tile.querySelector('.fullscreen-btn').dispatchEvent(event('click', web));
-    assert.equal(f.tile.requestCount, 0, 'exit icon leaves page fullscreen rather than entering native fullscreen');
-    await f.tile.querySelector('.fullscreen-btn').dispatchEvent(event('click', web));
+    assert.equal(f.tile.requestCount, 1, 'screen fullscreen promotes the page player to native fullscreen');
     assert.equal(f.document.fullscreenElement, f.tile);
     f.api.exitTileFullscreen(f.tile);
     assert.equal(f.document.fullscreenElement, null);

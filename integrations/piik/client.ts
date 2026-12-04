@@ -1167,6 +1167,29 @@ function createRuntime({
             publicationVersion++;
             reset();
         },
+        nativeShareVolume(stream: MediaStream) {
+            const owner = nativeCapture.get(stream);
+            if (!owner) return null;
+            return { hasAudio: owner.audio && owner.client.health.nativeMedia.shareAudioGain, volume: (owner.desiredGain ?? owner.confirmedGain ?? 100) / 100 };
+        },
+        async setNativeShareVolume(stream: MediaStream, percent: number) {
+            const owner = nativeCapture.get(stream);
+            if (!owner?.audio || !owner.client.health.nativeMedia.shareAudioGain) return;
+            owner.desiredGain = percent;
+            if (owner.settingGain) return;
+            owner.settingGain = true;
+            try {
+                while (owner.desiredGain !== undefined && nativeCapture.get(stream) === owner) {
+                    const target = owner.desiredGain;
+                    await owner.client.setShareGain(owner.shareId, target);
+                    owner.confirmedGain = target;
+                    if (owner.desiredGain === target) owner.desiredGain = undefined;
+                }
+            } catch (error) {
+                owner.desiredGain = undefined;
+                if (nativeCapture.get(stream) === owner) onWarning?.('共享发送音量调整失败', error);
+            } finally { owner.settingGain = false; }
+        },
         captureNative: (options: any, signal: AbortSignal) =>
             nativeCapture.capture(options, signal),
         async updateNative(stream: MediaStream, options: any, changeSource: boolean) {

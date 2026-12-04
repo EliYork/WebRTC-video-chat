@@ -89,7 +89,7 @@
         })();
     };
     const syncImmersive = (entry) => {
-        const active = compact() && (webFullscreenTile === entry.tile || getFullscreenElement() === entry.tile);
+        const active = webFullscreenTile === entry.tile || getFullscreenElement() === entry.tile;
         if (active === entry.immersive) return;
         entry.immersive = active;
         entry.tile.classList.toggle('is-immersive-player', active);
@@ -129,7 +129,7 @@
             return;
         }
 
-        const isActive = Boolean(tile && (getFullscreenElement() === tile || webFullscreenTile === tile));
+        const isActive = Boolean(tile && getFullscreenElement() === tile);
         const label = getButtonLabel(isActive);
         const morphSynced = global.VoiceMorphIconUI?.syncButtonIcon?.(
             button,
@@ -259,7 +259,6 @@
 
         let request;
         try {
-            if (webFullscreenTile === tile) { clearNativeRequest(); exitWebFullscreen(); return true; }
             exitWebFullscreen();
             if (getFullscreenElement() === tile) {
                 clearNativeRequest();
@@ -356,6 +355,7 @@
                 if (!tile.querySelector('.tile-header')?.contains(global.document.activeElement)) entry.keyboardActive = false;
                 entry.reveal();
             };
+            tile.addEventListener('pointermove', entry.pointer);
             tile.addEventListener('pointerup', entry.pointer);
             tile.addEventListener('keydown', entry.keyboard);
             tile.addEventListener('focusout', entry.focusout);
@@ -442,6 +442,7 @@
             if (removeButton) entry.webButton.remove();
             entry.button.removeEventListener('click', entry.toggle);
             tile.removeEventListener('dblclick', entry.handleDoubleClick);
+            tile.removeEventListener('pointermove', entry.pointer);
             tile.removeEventListener('pointerup', entry.pointer);
             tile.removeEventListener('keydown', entry.keyboard);
             tile.removeEventListener('focusout', entry.focusout);

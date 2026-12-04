@@ -1229,7 +1229,7 @@ const getChatName = () =>
 const getMemberTileToggle = (member) => member.peerId && member.peerId !== localPeerId ? {
     icon: 'fas fa-volume-up',
     label: '调整成员音量',
-    onClick: (event) => showMemberVolumePopover(event, member.peerId),
+    onClick: (event) => member.screenSharing ? showShareVolumeSlider(event, member.peerId) : showMemberVolumePopover(event, member.peerId),
 } : undefined;
 
 const reconcilePresenceState = ({
@@ -1923,6 +1923,21 @@ const ensureTileStructure = (tile) => {
 const showPeerVolumePopover = (event, tile) =>
     tile && tile.id !== 'local-video' &&
     showMemberVolumePopover(event, tile.dataset.peerId, tile.dataset.tileType === 'screen-share');
+
+const showShareVolumeSlider = (event, peerId) => {
+    if (!peerId || peerId === localPeerId) return;
+    event.preventDefault();
+    event.stopPropagation?.();
+    const { generation, volume, muted, hasAudio } = screenShareVolumeController.getSnapshot(peerId);
+    return remoteVolumeUI.openPopover({
+        event, sliderOnly: true, titleText: '屏幕共享音量',
+        currentVolume: muted ? 0 : Math.round(volume * 100), disabled: !hasAudio,
+        onVolumeInput: percent => {
+            screenShareVolumeController.setVolume(peerId, percent / 100, { generation });
+            if (muted && percent > 0) screenShareVolumeController.setMuted(peerId, false, { generation });
+        },
+    });
+};
 
 const showMemberVolumePopover = (event, peerId, screenTile = false) => {
     if (!peerId || peerId === localPeerId) {
@@ -3757,6 +3772,24 @@ callTools?.querySelector('[data-copy-call-diagnostics]')?.addEventListener('clic
     });
 });
 window.VoicePlayerMenu.configure({
+    shareVolume(tile) {
+        if (tile.id !== 'local-video') return screenShareVolumeController.getSnapshot(tile.dataset.peerId);
+        const stream = currentScreenShareSession?.stream;
+        return { generation: stream, ...(screenSfuRuntime.nativeShareVolume?.(stream) || voiceMediaLifecycle.getShareVolume(stream)) };
+    },
+    setShareVolume(tile, percent, generation) {
+        if (tile.id === 'local-video') {
+            if (!generation || currentScreenShareSession?.stream !== generation) return;
+            if (screenSfuRuntime.nativeShareVolume?.(generation)) void screenSfuRuntime.setNativeShareVolume(generation, percent);
+            else voiceMediaLifecycle.setShareVolume(generation, percent / 100);
+            return;
+        }
+        const peerId = tile.dataset.peerId;
+        screenShareVolumeController.setVolume(peerId, percent / 100, { generation });
+        if (percent > 0 && screenShareVolumeController.getSnapshot(peerId).muted)
+            screenShareVolumeController.setMuted(peerId, false, { generation });
+    },
+    onShareVolume: (event, tile) => showShareVolumeSlider(event, tile.dataset.peerId),
     beforeOpen: () => remoteVolumeUI.closePopover(),
     showEvents: (tile) => callDiagnostics.showLogs({ shareOrdinal: callDiagnostics.getShareOrdinal(tile), host: tile }),
     onVolume: showPeerVolumePopover,

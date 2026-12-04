@@ -85,3 +85,7 @@ func (session *Session) PlatformStatus() PlatformStatus {
 	}
 	return status
 }
+
+func (session *Session) SetShareGain(percent int) bool {
+	return session.audioSource.SetShareGain(percent)
+}

@@ -8,44 +8,17 @@
     };
 
     const createStatusIcon = ({ key = '', label = '', icon = '' } = {}) => {
-        const status = global.document.createElement(key === 'screen' ? 'button' : 'span');
-        if (key === 'screen') { status.type = 'button'; label = '观看共享'; }
+        const status = global.document.createElement('span');
         const statusIcon = global.document.createElement('i');
 
         status.className = `member-status member-status-${key}`;
         status.title = label;
         status.setAttribute('aria-label', label);
-        statusIcon.className = icon;
+        statusIcon.className = key === 'screen' ? 'fas fa-desktop' : icon;
         status.append(statusIcon);
         global.VoicePresenceViewModel?.renderMicIcon?.(status, key);
 
         return status;
-    };
-
-    const createTileToggleButton = ({
-        label = '',
-        icon = '',
-        onClick,
-    } = {}) => {
-        const button = global.document.createElement('button');
-        const buttonIcon = global.document.createElement('i');
-
-        button.type = 'button';
-        button.className = 'member-toggle-tile';
-        button.title = label;
-        button.setAttribute('aria-label', label);
-        buttonIcon.className = icon;
-        button.append(buttonIcon);
-
-        if (typeof onClick === 'function') {
-            button.addEventListener('click', (event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onClick(event);
-            });
-        }
-
-        return button;
     };
 
     const updateParticipantItemClasses = (element, participant = {}) => {
@@ -81,12 +54,15 @@
         });
 
         if (participant.tileToggle && !participant.isLocal) {
-            const control = createTileToggleButton(participant.tileToggle);
-            statuses.append(control);
             item.classList.add('has-member-volume');
             item.addEventListener('contextmenu', (event) => participant.tileToggle.onClick?.(event));
         }
 
+        if (participant.isScreenSharing) {
+            item.tabIndex = 0;
+            item.setAttribute('role', 'button');
+            item.title = '双击观看共享';
+        }
         item.append(avatar, name, statuses);
         updateParticipantItemClasses(item, participant);
 

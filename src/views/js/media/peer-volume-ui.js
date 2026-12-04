@@ -72,6 +72,7 @@
         muted = false,
         onMutedChange,
         onVolumeInput,
+        sliderOnly = false,
         titleText: requestedTitle = '设置用户音量',
     } = {}) => {
         const popover = rootDocument.createElement('div');
@@ -106,6 +107,10 @@
             }
         });
 
+        if (sliderOnly) {
+            popover.append(range);
+            return popover;
+        }
         title.append(titleText, icon);
         popover.append(title, range, value);
 
@@ -153,6 +158,7 @@
         onVolumeInput,
         titleText,
         controls,
+        sliderOnly,
     } = {}) => {
         if (!event) {
             return null;
@@ -161,7 +167,7 @@
         closePopover();
         const opener = typeof event.currentTarget?.focus === 'function'
             ? event.currentTarget : rootDocument.activeElement;
-        const keyboard = event.detail === 0 && event.clientX === 0 && event.clientY === 0;
+        const keyboard = event.type === 'keydown' || (event.detail === 0 && event.clientX === 0 && event.clientY === 0);
 
         const popover = controls?.length ? rootDocument.createElement('div') : createPopover({
             currentVolume,
@@ -172,6 +178,7 @@
             muted,
             onMutedChange,
             onVolumeInput,
+            sliderOnly,
             titleText,
         });
         if (controls?.length) {

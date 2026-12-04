@@ -168,6 +168,11 @@ test('screen-share copy, no-audio state, and repeated init/open stay single-owne
     assert.equal(document.listenerCount('click'), 1);
     assert.equal(document.listenerCount('keydown'), 1);
 
+    const slider = ui.openPopover({ event: { clientX: 20, clientY: 30 }, sliderOnly: true, titleText: '屏幕共享音量', currentVolume: 70 });
+    assert.equal(slider.childNodes.length, 1);
+    assert.equal(slider.childNodes[0].type, 'range');
+    assert.equal(Number(slider.childNodes[0].value), 70);
+
     let volumeEvents = 0;
     let mutedEvents = 0;
     const popover = ui.openPopover({

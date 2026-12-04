@@ -144,6 +144,41 @@
         return new MediaStreamCtor(tracks);
     };
 
+    const shareGains = new WeakMap();
+    const prepareShareGain = async (stream) => {
+        const raw = stream?.getAudioTracks?.()[0];
+        if (!raw || !global.AudioContext || shareGains.has(stream)) return;
+        let context;
+        try {
+            context = new global.AudioContext({ latencyHint: 'interactive' });
+            if (context.state === 'suspended') {
+                // Browsers can leave resume pending when autoplay policy blocks Web Audio.
+                let timer;
+                try {
+                    await Promise.race([context.resume(), new Promise(resolve => { timer = global.setTimeout(resolve, 750); })]);
+                } finally { global.clearTimeout(timer); }
+                if (context.state !== 'running') { void context.close().catch(() => {}); return; }
+            }
+            const source = context.createMediaStreamSource(new global.MediaStream([raw]));
+            const gain = context.createGain();
+            const destination = context.createMediaStreamDestination();
+            source.connect(gain).connect(destination);
+            const output = destination.stream.getAudioTracks()[0];
+            const release = () => {
+                if (!shareGains.delete(stream)) return;
+                raw.removeEventListener('ended', release);
+                raw.stop();
+                output.stop();
+                void context.close().catch(() => {});
+            };
+            stream.addTrack(output);
+            stream.removeTrack(raw);
+            shareGains.set(stream, { gain, context, release, volume: 1 });
+            raw.addEventListener('ended', release, { once: true });
+        } catch {
+            if (context) void context.close().catch(() => {});
+        }
+    };
     const createTrackStopper = () => {
         let stoppedTracks = new WeakSet();
 
@@ -165,11 +200,13 @@
             reset: () => {
                 stoppedTracks = new WeakSet();
             },
-            stopStream: (stream) =>
-                (stream?.getTracks?.() || []).reduce(
+            stopStream: (stream) => {
+                shareGains.get(stream)?.release();
+                return (stream?.getTracks?.() || []).reduce(
                     (count, track) => count + Number(stopTrack(track)),
                     0
-                ),
+                );
+            },
             stopTrack,
         };
     };
@@ -253,6 +290,7 @@
             const stream = await getDisplayMedia(
                 constraints || buildScreenCaptureConstraints(options, supportedConstraints)
             );
+            await prepareShareGain(stream);
             stream?.getVideoTracks?.().forEach((track) =>
                 global.VoiceScreenSendPolicy?.register(track, normalizeScreenShareOptions(options))
             );
@@ -365,6 +403,16 @@
                     currentSession === session &&
                     currentStream === stream
             ),
+        getShareVolume(stream) {
+            const entry = shareGains.get(stream);
+            return { hasAudio: Boolean(entry), volume: entry?.volume ?? 1 };
+        },
+        setShareVolume(stream, volume) {
+            const entry = shareGains.get(stream);
+            if (!entry || !Number.isFinite(volume)) return;
+            entry.volume = Math.max(0, Math.min(2, volume));
+            entry.gain.gain.setTargetAtTime(entry.volume, entry.context.currentTime, 0.01);
+        },
         requestScreenCapture,
         normalizeScreenShareOptions,
         shouldTeardownPage: (event) => event?.persisted !== true,

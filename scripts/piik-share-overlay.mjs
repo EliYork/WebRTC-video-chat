@@ -20,12 +20,16 @@ export function preparePiikShareOverlay(source, out, Replace) {
     for (const [pkg, name] of [['nativehost', 'platform_share_test.go'], ['nativecapture', 'platform_failure_test.go'], ['nativecontrol', 'platform_share_test.go']]) {
         Replace[join(source, 'internal/app', pkg, name)] = resolve(import.meta.dirname, 'piik-share', pkg, name);
     }
-    for (const name of ['adaptive_bitrate.go', 'adaptive_bitrate_test.go']) {
+    for (const name of ['adaptive_bitrate.go', 'adaptive_bitrate_test.go', 'share_gain.go', 'share_gain_test.go']) {
         Replace[join(source, 'internal/app/mediaedge', name)] = resolve(import.meta.dirname, 'piik-share/mediaedge', name);
     }
+    patch('internal/app/mediaedge/audio.go', [
+        ['type AudioSource struct {', 'type AudioSource struct {\n gainOffset atomic.Int32'],
+        ['packet, err := source.encoder.Encode(pcm)', 'pcm = sharePCM(pcm, int(source.gainOffset.Load()) + 100)\n packet, err := source.encoder.Encode(pcm)'],
+    ]);
     patch('internal/app/nativehost/session_test.go', [['func TestMain(tests *testing.M) {', 'func TestMain(tests *testing.M) {\n\tif os.Getenv("PIIK_NATIVEHOST_PIPE_FIXTURE") == "platform-audio" { runPlatformAudioFixture(); os.Exit(0) }']]);
     patch('internal/app/loopback/server.go', [[
-        'type NativeMediaCapabilities struct {', 'type NativeMediaCapabilities struct {\n\tEncodedRelayOnly bool `json:"encodedRelayOnly,omitempty"`\n\tIndependentAudio bool `json:"independentAudio,omitempty"`',
+        'type NativeMediaCapabilities struct {', 'type NativeMediaCapabilities struct {\n\tShareAudioGain bool `json:"shareAudioGain,omitempty"`\n\tEncodedRelayOnly bool `json:"encodedRelayOnly,omitempty"`\n\tIndependentAudio bool `json:"independentAudio,omitempty"`',
     ]]);
     patch('internal/app/nativecapture/probe.go', [
         ['type Capabilities struct {', 'type Capabilities struct {\n\tIndependentAudio bool `json:"independentAudio,omitempty"`'],
@@ -36,7 +40,7 @@ export function preparePiikShareOverlay(source, out, Replace) {
     ]);
     patch('internal/app/app.go', [
         ['Video:                        summary.Video,',
-            'EncodedRelayOnly:             capabilities.Platform == "windows",\n\t\t\tIndependentAudio:             capabilities.Platform == "windows" && capabilities.IndependentAudio,\n\t\t\tVideo:                        summary.Video,'],
+            'ShareAudioGain:               capabilities.Platform == "windows" && capabilities.IndependentAudio,\n\t\t\tEncodedRelayOnly:             capabilities.Platform == "windows",\n\t\t\tIndependentAudio:             capabilities.Platform == "windows" && capabilities.IndependentAudio,\n\t\t\tVideo:                        summary.Video,'],
         ['MaxVideoBitrate:              nativecapture.MaxVideoBitrate,',
             'MaxVideoBitrate:              nativecapture.ScreenShareVideoBitrateLimit,'],
     ]);
@@ -52,7 +56,7 @@ export function preparePiikShareOverlay(source, out, Replace) {
 \t}
 \tsettings.MaxBitrate = min(settings.MaxBitrate, nativecapture.ScreenShareVideoBitrateLimit)`],
         ['Relay: &mediaedge.RelayOptions{CaptureProcess: session.captureProcess, Capabilities: session.capabilities},', '// Platform relays forward only the existing representation.'],
-        ['case "capture-options":', 'case "platform-audio-sources", "platform-share-status":\n\t\treturn session.platformRequest(ctx, envelope, payload)\n\tcase "capture-options":'],
+        ['case "capture-options":', 'case "platform-audio-sources", "platform-share-status", "platform-share-gain":\n\t\treturn session.platformRequest(ctx, envelope, payload)\n\tcase "capture-options":'],
         ['case "start-share":', 'case "start-share", "platform-start-share":'],
         ['request.Codec != "h264" && request.Codec != "vp8"', 'request.Codec != "h264" && request.Codec != "vp8" && request.Codec != "av1"'],
         ['host, err := nativehost.Start(ctx, nativehost.Options{', 'if err := session.validatePlatformAudio(ctx, &request); err != nil { return nil, err }\n\thost, err := nativehost.Start(ctx, nativehost.Options{'],

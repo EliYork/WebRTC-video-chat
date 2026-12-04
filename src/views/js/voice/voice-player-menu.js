@@ -20,6 +20,7 @@
         entry.video.removeEventListener('keydown', entry.keyboard);
         if (entry.previousTabIndex === null) entry.video.removeAttribute?.('tabindex');
         else entry.video.setAttribute('tabindex', entry.previousTabIndex);
+        entry.volume?.remove();
         entry.button.remove();
         entries.delete(tile);
     };
@@ -36,6 +37,38 @@
         button.setAttribute('aria-label', '共享视频更多选项');
         button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-expanded', 'false');
         (tile.querySelector('.tile-header-actions') || tile).append(button);
+        let volume;
+        if (actions.shareVolume) {
+            volume = node('div'); volume.className = 'player-share-volume no-drag';
+            const toggle = node('button'); toggle.type = 'button';
+            toggle.title = isLocal ? '共享发送音量' : '屏幕共享音量'; toggle.setAttribute('aria-label', toggle.title);
+            const icon = node('i'); icon.className = 'fas fa-volume-up'; toggle.append(icon);
+            const panel = node('div'); panel.className = 'player-share-volume-panel'; panel.hidden = true;
+            const range = node('input'); range.type = 'range'; range.min = '0'; range.max = '200'; range.step = '5';
+            range.setAttribute('aria-label', toggle.title);
+            panel.append(range); volume.append(toggle, panel);
+            button.parentElement.append(volume);
+            let generation;
+            const openVolume = () => {
+                const state = actions.shareVolume(tile);
+                generation = state.generation;
+                range.value = String(state.muted ? 0 : Math.round(state.volume * 100));
+                range.disabled = !state.hasAudio;
+                panel.hidden = false;
+                toggle.setAttribute('aria-expanded', 'true');
+            };
+            const hideVolume = () => { panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); };
+            hideVolume();
+            toggle.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') openVolume(); });
+            toggle.addEventListener('click', () => { openVolume(); range.focus(); });
+            volume.addEventListener('pointerleave', () => { if (doc.activeElement !== range) hideVolume(); });
+            volume.addEventListener('focusout', event => { if (!volume.contains(event.relatedTarget)) hideVolume(); });
+            volume.addEventListener('keydown', event => {
+                if (event.key !== 'Escape' || panel.hidden) return;
+                event.preventDefault(); event.stopPropagation(); hideVolume(); toggle.focus();
+            });
+            range.addEventListener('input', () => actions.setShareVolume(tile, Number(range.value), generation));
+        }
         let menu, returnFocus, closeWatcher;
         const close = (restore = true) => {
             if (!menu) return;
@@ -107,15 +140,19 @@
                 closeWatcher.addEventListener('close', dismiss);
             }
         };
-        const context = (event) => open(event, video);
-        const keyboard = (event) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) open(event, video); };
+        const context = (event) => {
+            event.preventDefault(); event.stopPropagation();
+            active?.(); actions.beforeOpen?.();
+            if (!isLocal) actions.onShareVolume?.(event, tile);
+        };
+        const keyboard = (event) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) context(event); };
         const previousTabIndex = video.getAttribute('tabindex');
         if (previousTabIndex === null || previousTabIndex === undefined) video.tabIndex = 0;
         video.addEventListener('contextmenu', context);
         video.addEventListener('keydown', keyboard);
         button.addEventListener('click', (event) => { if (menu) { event.stopPropagation(); close(); } else open(event, button); });
         button.addEventListener('keydown', (event) => { if (event.key === 'ArrowDown') open(event, button); });
-        entries.set(tile, { video, button, context, keyboard, close, previousTabIndex: previousTabIndex ?? null });
+        entries.set(tile, { video, button, volume, context, keyboard, close, previousTabIndex: previousTabIndex ?? null });
     };
     global.VoicePlayerMenu = { sync, remove, position, configure: (next) => { actions = next; } };
 })(window);

@@ -75,7 +75,7 @@ const probe = `(() => {
         window.__stageProbe.captureCalls.push({ at:performance.now(), focused:document.activeElement?.outerHTML.slice(0,160), stack:new Error().stack });
         return capture(...args);
     };
-    navigator.mediaDevices.getDisplayMedia = async () => {
+    navigator.mediaDevices.getDisplayMedia = async options => {
         const canvas = document.createElement('canvas');
         canvas.width = __stageProbe.shareSize?.width ?? 1280;
         canvas.height = __stageProbe.shareSize?.height ?? 720;
@@ -83,6 +83,14 @@ const probe = `(() => {
         const draw = () => { ctx.fillStyle = '#39465c'; ctx.fillRect(0,0,canvas.width,canvas.height); ctx.fillStyle = 'white'; ctx.font = '40px sans-serif'; ctx.fillText('Synthetic stage regression ' + Date.now(), 80, 200); };
         draw(); const timer = setInterval(draw, 100); const stream = canvas.captureStream(10);
         stream.getVideoTracks()[0].addEventListener('ended', () => clearInterval(timer));
+        if (options?.audio && __stageProbe.testShareTone) {
+            const audio = new AudioContext();
+            await audio.resume();
+            const tone = audio.createOscillator(), level = audio.createGain(), dest = audio.createMediaStreamDestination();
+            level.gain.value = 0.15; tone.connect(level).connect(dest); tone.start();
+            stream.addTrack(dest.stream.getAudioTracks()[0]);
+            __stageProbe.toneContext = audio;
+        }
         window.__stageProbe.shares.push(stream); return stream;
     };
     localStorage.setItem('voicePageLayout:v4:lobby', JSON.stringify({ items: [{ id: 'page-chatPanel', visible: false, grid: {x:999,y:999,w:0,h:0} }] }));
@@ -564,11 +572,64 @@ try {
         input.dispatchEvent(new Event('change'));
     })()`);
     await wait(()=>evaluate(b,"!!document.querySelector('.channel-member:not(.is-local) .channel-member-avatar img') && !!document.querySelector('#member-cards .member-card:not(#local-video) .tile-avatar img')"), 'remote avatar in sidebar and card');
+    await evaluate(a, '__stageProbe.testShareTone = true');
     await share(a);
     const remoteWatch = '.channel-member:not(.is-local) .member-status-screen';
     await wait(() => evaluate(b, `!!document.querySelector('${remoteWatch}')`), 'sidebar share');
-    await click(b, remoteWatch);
+    assert.equal(await evaluate(b, `document.querySelector('${remoteWatch}').tagName`), 'SPAN');
+    assert.equal(await evaluate(b, `document.querySelectorAll('.channel-member button').length`), 0);
+    await click(b, '.channel-member:not(.is-local).is-screen-sharing');
+    assert.equal(await evaluate(b, "document.querySelector('#main').dataset.stageMode"), 'voice');
+    await evaluate(b, `document.querySelector('${remoteWatch}').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+    assert.equal(await evaluate(b, "document.querySelector('#main').dataset.stageMode"), 'voice');
+    await evaluate(b, `document.querySelector('.channel-member:not(.is-local) .channel-member-name').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
     await wait(() => evaluate(b, `document.querySelector('#main').dataset.stageMode === 'sharing' && document.querySelector('#video-grid > .is-stage-focus video')?.videoWidth === 1280`), 'remote synthetic screen reception, not the preceding camera frame');
+    await evaluate(b, `(() => {
+        const tile = document.querySelector('#video-grid > .is-stage-focus');
+        const volume = tile.querySelector('.player-share-volume button');
+        volume.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+        if (!tile.querySelector('.player-share-volume input').getBoundingClientRect().width) throw Error('missing hover slider');
+        volume.parentElement.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+        tile.querySelector('.web-fullscreen-btn').click();
+    })()`);
+    await wait(() => evaluate(b, "!!document.querySelector('.is-web-fullscreen.player-controls-hidden')"), 'desktop fullscreen idle controls');
+    assert.ok(await evaluate(b, `(() => {
+        const tile = document.querySelector('.is-web-fullscreen');
+        const before = tile.querySelector('.tile-body').getBoundingClientRect();
+        tile.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse' }));
+        const after = tile.querySelector('.tile-body').getBoundingClientRect();
+        const revealed = !tile.classList.contains('player-controls-hidden');
+        tile.querySelector('.web-fullscreen-btn').click();
+        return revealed && before.top === after.top && before.height === after.height && after.height >= innerHeight - 1;
+    })()`));
+    await wait(() => evaluate(b, "!!document.querySelector('audio.screen-share-audio')?.srcObject?.getAudioTracks().length"), 'incoming share audio');
+    await evaluate(b, `(async () => {
+        const stream = document.querySelector('audio.screen-share-audio').srcObject;
+        const ctx = new AudioContext(); await ctx.resume();
+        const analyser = ctx.createAnalyser(), src = ctx.createMediaStreamSource(stream);
+        src.connect(analyser);
+        window.__shareLevel = () => {
+            const samples = new Float32Array(analyser.fftSize); analyser.getFloatTimeDomainData(samples);
+            return Math.sqrt(samples.reduce((n,x) => n+x*x, 0) / samples.length);
+        };
+        window.__closeShareMeter = () => ctx.close();
+    })()`);
+    await wait(() => evaluate(b, '__shareLevel() > 0.01'), 'reference tone reaches viewer');
+    const reference = await evaluate(b, '__shareLevel()');
+    const sendGain = percent => evaluate(a, `(() => {
+        const ctrl = document.querySelector('#local-video .player-share-volume');
+        ctrl.querySelector('button').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+        const slider = ctrl.querySelector('input'); if (slider.disabled) throw Error('disabled sender gain');
+        slider.value = '${percent}'; slider.dispatchEvent(new Event('input'));
+        ctrl.dispatchEvent(new PointerEvent('pointerleave'));
+    })()`);
+    await sendGain(50);
+    await wait(() => evaluate(b, `__shareLevel() > ${reference * .36} && __shareLevel() < ${reference * .65}`), 'viewer receives attenuated share audio');
+    await sendGain(0);
+    await wait(() => evaluate(b, '__shareLevel() < 0.001'), 'sender mutes shared tone');
+    await sendGain(100);
+    await wait(() => evaluate(b, `__shareLevel() > ${reference * .8}`), 'sender restores shared tone');
+    await evaluate(b, '__closeShareMeter()');
     await evaluate(b, `window.__screenPlayer = document.querySelector('#video-grid > .is-stage-focus video'); window.__screenTrack = __screenPlayer.srcObject.getVideoTracks()[0];`);
     await click(a, '#toggleVideo');
     await wait(() => evaluate(a, `document.querySelector('#toggleVideo').getAttribute('aria-pressed') === 'false'`), 'camera off during screen share');
@@ -599,7 +660,7 @@ try {
         await viewportReady(a, width, height);
         const sizes = await evaluate(a, `(() => {
             const rect = selector => document.querySelector(selector).getBoundingClientRect();
-            const headers = [...document.querySelectorAll('#member-cards .member-card')].map(card => {
+            const headers = [...document.querySelectorAll('#member-cards .member-card:not([hidden])')].map(card => {
                 const header = card.querySelector('.tile-header').getBoundingClientRect();
                 const bounds = card.getBoundingClientRect();
                 return bounds.height >= 36 && header.top >= bounds.top && header.bottom <= bounds.bottom + 1;
@@ -705,7 +766,7 @@ try {
     await screenshot(b, 'mobile-fullscreen-clean');
     await tap(b, '.is-web-fullscreen video');
     await wait(() => evaluate(b, `!document.querySelector('.is-web-fullscreen').classList.contains('player-controls-hidden')`), 'touch reveals fullscreen controls');
-    await tap(b, '.is-web-fullscreen .fullscreen-btn');
+    await tap(b, '.is-web-fullscreen .web-fullscreen-btn');
     await wait(() => evaluate(b, `!document.querySelector('.is-web-fullscreen') && !document.fullscreenElement`), 'fullscreen exit restores original stage');
     // Do not let a second touch at the same control become a double-tap.
     await delay(700);

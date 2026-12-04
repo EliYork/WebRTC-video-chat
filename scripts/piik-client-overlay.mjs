@@ -13,7 +13,7 @@ export function patchPiikClient(file, text) {
     if (file.endsWith('/native/wire.ts')) {
         text = editOnce(text, 'hardwareH264: z.array(nativeEncoderSchema).max(64),', 'hardwareH264: z.array(nativeEncoderSchema).max(64),\n    hardwareAv1: z.array(nativeEncoderSchema).max(64).default([]),');
         text = editOnce(text, 'const nativeVideoCodecSchema = z.enum(["h264", "vp8"]);', 'const nativeVideoCodecSchema = z.enum(["h264", "vp8", "av1"]);');
-        text = editOnce(text, 'processAudio: z.boolean().default(false),', 'encodedRelayOnly: z.boolean().default(false),\n      independentAudio: z.boolean().default(false),\n      processAudio: z.boolean().default(false),');
+        text = editOnce(text, 'processAudio: z.boolean().default(false),', 'shareAudioGain: z.boolean().default(false),\n      encodedRelayOnly: z.boolean().default(false),\n      independentAudio: z.boolean().default(false),\n      processAudio: z.boolean().default(false),');
         text = editOnce(text, 'code: z.literal("operation-failed"),', 'code: z.literal("operation-failed"),\n    reason: z.enum(["hardware-unavailable", "encoder-failed", "media-capture-failed", "audio-target-invalid", "audio-capture-failed", "system-exclusion-unavailable", "capture-unconfirmed"]).optional(),');
         text = editOnce(text, 'type: z.literal("share-ended"),\n      failed: z.boolean(),', 'type: z.literal("share-ended"),\n      reason: z.enum(["hardware-unavailable", "encoder-failed", "media-capture-failed", "capture-unconfirmed"]).optional(),\n      failed: z.boolean(),');
         text += `
@@ -114,6 +114,9 @@ export const platformShareStatusSchema = z.object({ ...responseBase, type: z.lit
         text = editOnce(text, '  async captureOptions():', `  async audioSources() {
     if (!this.health.nativeMedia.independentAudio) throw new Error("请升级客户端后选择独立音源");
     return this.request("platform-audio-sources", {}, platformAudioListSchema);
+  }
+  async setShareGain(shareId: string, percent: number) {
+    return this.request("platform-share-gain", { shareId, percent }, platformShareStatusSchema);
   }
   async shareStatus(shareId: string) {
     if (!this.health.nativeMedia.independentAudio) return null;

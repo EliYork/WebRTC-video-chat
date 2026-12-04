@@ -206,6 +206,10 @@
         const displayShare = (id) => {
             const changed = selectedId !== id;
             selectedId = id;
+            const selfCard = proxies.get('local-video');
+            if (selfCard) selfCard.hidden = id === 'local-video' && !cameraPreviews.has('local-video');
+            root.classList.toggle('has-share-members', id === 'local-video' &&
+                Array.from(members.children).some(card => !card.hidden));
             for (const tile of activeShares) {
                 const active = tile.id === id;
                 tile.classList.toggle('is-stage-focus', active);
@@ -215,7 +219,7 @@
             for (const row of root.querySelectorAll?.('.channel-member') || []) {
                 const active = Boolean(id && (row.dataset.peerId === id || (id === 'local-video' && row.classList.contains('is-local'))));
                 row.classList.toggle('is-watching', active);
-                row.querySelector('.member-status-screen')?.setAttribute('aria-pressed', String(active));
+                if (row.classList.contains('is-screen-sharing')) row.setAttribute('aria-pressed', String(active));
             }
             if (changed) onWatchChange?.(id);
             renderControls();
@@ -362,14 +366,20 @@
             });
             const tree = root.querySelector('.sidebar-channel-tree');
             const watchMember = (event) => {
-                const row = event.target.closest('.channel-member');
+                if (event.target.closest('.member-status-screen')) return;
+                const row = event.target.closest('.channel-member.is-screen-sharing');
                 if (!row) return;
                 const id = row.classList.contains('is-local') ? 'local-video' : row.dataset.peerId;
                 if (focusShare(id) && compact) showStage();
             };
+            bind(tree, 'keydown', (event) => {
+                if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('.channel-member.is-screen-sharing')) {
+                    event.preventDefault();
+                    watchMember(event);
+                }
+            });
             bind(tree, 'dblclick', watchMember);
             bind(tree, 'click', (event) => {
-                if (event.target.closest('.member-status-screen')) watchMember(event);
                 if (event.target.closest('a')) setChannelsOpen(false);
             });
             sync();
