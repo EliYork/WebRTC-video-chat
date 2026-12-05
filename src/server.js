@@ -604,7 +604,7 @@ const handleChatSend = ({ roomId, senderName, content } = {}, socket) => {
     return { ok: true, messageId: message.id, persistence: chatHistoryStore.getPersistence(channel.slug) };
 };
 
-const handleCursorMove = ({ roomId, x, y, senderName } = {}, socket) => {
+const handleCursorMove = ({ roomId, x, y, senderName, anchor, u, v } = {}, socket) => {
     const ownedRoom = resolveOwnedViewChatRoom(socket, roomId, 'viewRoomId');
     const channel = getChannel(ownedRoom?.roomId);
     const normalizedX = normalizeCursorPosition(x);
@@ -629,6 +629,9 @@ const handleCursorMove = ({ roomId, x, y, senderName } = {}, socket) => {
         socketId: socket.id,
         x: normalizedX,
         y: normalizedY,
+        ...(typeof anchor === 'string' && /^(screen|member|card|channel|message|control):[\w.-]{1,128}$/.test(anchor) &&
+            Number.isFinite(u) && u >= 0 && u <= 1 && Number.isFinite(v) && v >= 0 && v <= 1
+            ? { anchor, u, v } : {}),
         senderName: normalizeSenderName(senderName),
         color: getCursorColor(socket.id),
     });

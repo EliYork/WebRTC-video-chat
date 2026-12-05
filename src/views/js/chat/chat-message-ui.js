@@ -29,7 +29,10 @@
         item.classList.toggle('is-local', isLocal);
         item.classList.toggle('is-system', isSystem);
         item.dataset.messageType = type;
-        if (id) messageIds.set(item, id);
+        if (id) {
+            messageIds.set(item, id);
+            item.dataset.messageId = id;
+        }
         meta.className = 'chat-message-meta';
         body.className = 'chat-message-content';
 

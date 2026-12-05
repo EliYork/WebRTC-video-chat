@@ -496,7 +496,6 @@ html:has(#about:not([hidden])), body:has(#about:not([hidden])) { height: 100%; o
 #release-history p { margin: 4px 0 0; }
 
 body:has(#about:not([hidden])) {
-    --page: #f2e9ee;
     --line: #d3bdc8;
     --muted: #66525d;
     background: var(--page);
@@ -504,7 +503,8 @@ body:has(#about:not([hidden])) {
 }
 body:has(#about:not([hidden])) .titlebar {
     cursor: move; touch-action: none;
-    background: #e6d5df; color: #523a49; font-weight: 600;
+    background: var(--panel); color: var(--text); font-weight: 600;
+    border-bottom: 1px solid var(--line);
 }
 @media (min-width: 640px) {
     #about {

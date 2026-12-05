@@ -400,7 +400,7 @@ html[data-desktop-chrome] .workspace-download { display: none; }
 #member-cards .member-card.is-audio-only .tile-header { height: auto; min-height: 64px; }
 #member-cards { align-content: start; }
 .room-stage:has(.is-stage-focus.is-local-preview-hidden) #canvas {
-    width: min(100%, 420px); height: clamp(100px, 19dvh, 170px); flex: none;
+    width: min(100%, 580px); height: clamp(100px, 19dvh, 170px); flex: none;
 }
 #video-grid > .is-stage-focus.is-local-preview-hidden .tile-body { background: var(--panel-soft); }
 #video-grid .is-local-preview-hidden .local-screen-preview-placeholder { visibility: hidden; }

@@ -78,7 +78,7 @@ const notifyMediaDock = () => {
 };
 
 const cursorSharingMedia = window.matchMedia(
-    `(max-width: ${MOBILE_BREAKPOINT}px), (pointer: coarse)`
+    '(pointer: coarse)'
 );
 const cursorIdleTimers = {};
 
@@ -1640,6 +1640,8 @@ const setViewingRoom = (roomId, { updateHistory = true } = {}) => {
         return false;
     }
 
+    clearTimeout(pendingCursorMove);
+    lastCursorAnchor = undefined;
     viewingRoomId = roomId;
     syncRoomCompositionState();
     clearRemoteCursors();
@@ -1697,7 +1699,7 @@ const scheduleCursorIdle = (socketId) => {
     );
 };
 
-const renderRemoteCursor = ({ roomId, socketId, x, y, senderName, color }) => {
+const renderRemoteCursor = ({ roomId, socketId, anchor, u, v, senderName, color }) => {
     if (shouldDisablePageCursorSharing()) {
         removeCursorOverlay();
         return;
@@ -1711,8 +1713,7 @@ const renderRemoteCursor = ({ roomId, socketId, x, y, senderName, color }) => {
         color,
         senderName,
         socketId,
-        x: clampCursorPosition(x),
-        y: clampCursorPosition(y),
+        anchor, u, v, localPeerId,
     });
     scheduleCursorIdle(socketId);
 };
@@ -1728,7 +1729,7 @@ const markRemoteCursorIdle = ({ roomId, socketId }) => {
     }
 
     clearCursorIdleTimer(socketId);
-    cursorShareUI.setCursorIdle(socketId);
+    cursorShareUI.removeRemoteCursor(socketId);
 };
 
 const removeRemoteCursor = ({ socketId }) => {
@@ -1759,14 +1760,26 @@ const getViewportCursorPosition = (event) => {
     };
 };
 
+let lastCursorAnchor, pendingCursorMove;
 const sendCursorMove = (event) => {
+    clearTimeout(pendingCursorMove);
     if (shouldDisablePageCursorSharing()) {
         return;
     }
 
+    const target = cursorShareUI.locate(event, localPeerId);
+    if (!target) {
+        if (lastCursorAnchor) sendCursorLeave();
+        return;
+    }
     const now = Date.now();
 
     if (now - lastCursorMoveAt < CURSOR_THROTTLE_MS) {
+        pendingCursorMove = setTimeout(() => {
+            const { clientX, clientY } = event;
+            const element = document.elementFromPoint(clientX, clientY);
+            if (element) sendCursorMove({ target: element, clientX, clientY });
+        }, CURSOR_THROTTLE_MS - (now - lastCursorMoveAt));
         return;
     }
 
@@ -1777,15 +1790,19 @@ const sendCursorMove = (event) => {
     }
 
     lastCursorMoveAt = now;
+    lastCursorAnchor = target.anchor;
     ensureSocket().emit('cursor:move', {
         roomId: viewingRoomId,
         x: position.x,
         y: position.y,
+        ...target,
         senderName: getChatName(),
     });
 };
 
 const sendCursorLeave = () => {
+    clearTimeout(pendingCursorMove);
+    lastCursorAnchor = undefined;
     if (shouldDisablePageCursorSharing()) {
         return;
     }

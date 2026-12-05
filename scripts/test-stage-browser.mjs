@@ -381,6 +381,22 @@ try {
     await send('Emulation.setTouchEmulationEnabled', { enabled:false }, a);
     await viewportReady(a,1920,1080);
     await viewportReady(b,1920,1080);
+    await send('Emulation.setDeviceMetricsOverride', { width:1100,height:720,deviceScaleFactor:1.25,mobile:false }, b);
+    await viewportReady(b,1100,720);
+    const pointAtMic = `(() => {
+        const r = document.querySelector('#toggleAudio').getBoundingClientRect();
+        return {x:r.left+r.width/2, y:r.top+r.height/2};
+    })()`;
+    await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...await evaluate(a, pointAtMic)}, a);
+    await wait(() => evaluate(b, `(() => {
+        const point = ${pointAtMic};
+        return [...document.querySelectorAll('.shared-cursor')].some(node => {
+            const rect = node.getBoundingClientRect();
+            return rect.width && Math.abs(rect.left-point.x)<2 && Math.abs(rect.top-point.y)<2;
+        });
+    })()`), 'shared cursor points to the same microphone across viewport sizes');
+    await send('Emulation.setDeviceMetricsOverride', { width:1920,height:1080,deviceScaleFactor:1,mobile:false }, b);
+    await viewportReady(b,1920,1080);
     const editName = `(() => {
         const name = document.querySelector('#localUserName');
         name.focus();
@@ -665,9 +681,13 @@ try {
                 const bounds = card.getBoundingClientRect();
                 return bounds.height >= 36 && header.top >= bounds.top && header.bottom <= bounds.bottom + 1;
             });
-            return { preview: rect('#local-video .tile-body').height, width: rect('#canvas').width, headers };
+            const title = rect('#local-video .window-title-region');
+            const controls = rect('#local-video .tile-header-controls');
+            return { preview: rect('#local-video .tile-body').height, width: rect('#canvas').width, headers,
+                singleRow: title.top < controls.bottom && controls.top < title.bottom };
         })()`);
-        assert.ok(sizes.preview >= 16 && sizes.width <= 421 && sizes.headers.length && sizes.headers.every(Boolean),
+        assert.ok(sizes.preview >= 16 && sizes.width <= 581 && (sizes.width < 579 || sizes.singleRow) &&
+            sizes.headers.length && sizes.headers.every(Boolean),
             `owner preview and member cards at ${width}x${height}: ${JSON.stringify(sizes)}`);
     }
     await send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false }, a);
@@ -677,6 +697,23 @@ try {
     await wait(() => evaluate(a, `document.querySelector('#local-video video')?.srcObject?.getVideoTracks()[0] ===
         __stageProbe.shares[0].getVideoTracks()[0]`), 'showing the preview attaches the existing capture');
     const layouts = [];
+    const videoPoint = `(() => {
+        const video = document.querySelector('#video-grid .is-stage-focus video');
+        if (!video?.videoWidth) return null;
+        const r = video.getBoundingClientRect();
+        const scale = Math.min(r.width/video.videoWidth, r.height/video.videoHeight);
+        return {x:r.left+r.width/2-video.videoWidth*scale/4, y:r.top+r.height/2};
+    })()`;
+    await wait(() => evaluate(a, videoPoint), 'local shared video has measurable content');
+    await wait(() => evaluate(b, videoPoint), 'remote shared video has measurable content');
+    await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...await evaluate(a, videoPoint)}, a);
+    await wait(() => evaluate(b, `(() => {
+        const point = ${videoPoint};
+        return [...document.querySelectorAll('.shared-cursor')].some(node => {
+            const rect = node.getBoundingClientRect();
+            return rect.width && Math.abs(rect.left-point.x)<2 && Math.abs(rect.top-point.y)<2;
+        });
+    })()`), 'owner preview pointer lands on the same off-centre video content for the viewer');
     const counters = await evaluate(b, `({offers:__stageProbe.offers,replaceTracks:__stageProbe.replaceTracks,captures:__stageProbe.captures})`);
     await send('Page.bringToFront', {}, b);
     // Save real DOM identities; resize/chat/focus must leave players attached.
