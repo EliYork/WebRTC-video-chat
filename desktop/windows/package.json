@@ -1,7 +1,7 @@
 {
     "name": "eliyork-voice-desktop",
     "productName": "晓语音",
-    "version": "0.1.20",
+    "version": "0.1.21",
     "private": true,
     "description": "晓语音 Windows 客户端",
     "author": "EliYork",
