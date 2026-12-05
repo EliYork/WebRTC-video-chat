@@ -14,7 +14,7 @@
         status.className = `member-status member-status-${key}`;
         status.title = label;
         status.setAttribute('aria-label', label);
-        statusIcon.className = key === 'screen' ? 'fas fa-desktop' : icon;
+        statusIcon.className = icon;
         status.append(statusIcon);
         global.VoicePresenceViewModel?.renderMicIcon?.(status, key);
 

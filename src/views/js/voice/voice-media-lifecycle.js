@@ -405,7 +405,11 @@
             ),
         getShareVolume(stream) {
             const entry = shareGains.get(stream);
-            return { hasAudio: Boolean(entry), volume: entry?.volume ?? 1 };
+            return {
+                hasAudio: getLiveTracks(stream, 'audio').length > 0,
+                canAdjust: Boolean(entry),
+                volume: entry?.volume ?? 1,
+            };
         },
         setShareVolume(stream, volume) {
             const entry = shareGains.get(stream);

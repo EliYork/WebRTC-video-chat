@@ -187,9 +187,10 @@ test('local preview starts hidden and toggles rendering without changing the sha
         tile,
     });
 
-    const button = actions.querySelector('.local-screen-preview-toggle');
+    const button = tile.querySelector('.local-screen-preview-toggle');
     const placeholder = body.querySelector('.local-screen-preview-placeholder');
     assert.ok(button);
+    assert.equal(button.parentElement, actions);
     assert.equal(button.textContent, '显示预览');
     assert.equal(button.listenerCount('click'), 1);
     assert.equal(video.srcObject, null);
@@ -199,6 +200,7 @@ test('local preview starts hidden and toggles rendering without changing the sha
 
     await button.dispatchEvent(click(button));
     assert.equal(button.textContent, '隐藏预览');
+    assert.equal(button.parentElement, actions);
     assert.equal(video.srcObject, stream);
 
     await button.dispatchEvent(click(button));
@@ -207,6 +209,7 @@ test('local preview starts hidden and toggles rendering without changing the sha
     assert.equal(placeholder.hidden, false);
     assert.equal(tile.classList.contains('is-local-preview-hidden'), true);
     assert.equal(button.textContent, '显示预览');
+    assert.equal(button.parentElement, actions);
     assert.equal(stream.screenVideoTrack.readyState, 'live');
     assert.equal(stream.screenVideoTrack.enabled, true);
     assert.equal(stream.screenAudioTrack.enabled, true);
@@ -236,7 +239,7 @@ test('hidden replacement keeps the preview hidden and stale generations cannot r
         target: body,
         tile,
     });
-    const button = actions.querySelector('.local-screen-preview-toggle');
+    const button = tile.querySelector('.local-screen-preview-toggle');
 
     controller.bindSource({
         generation: 2,
@@ -285,7 +288,7 @@ test('fullscreen exits through the supplied owner and session cleanup is generat
         target: body,
         tile,
     });
-    const button = actions.querySelector('.local-screen-preview-toggle');
+    const button = tile.querySelector('.local-screen-preview-toggle');
     await button.dispatchEvent(click(button));
     setFullscreen(true);
     await button.dispatchEvent(click(button));

@@ -37,6 +37,7 @@
     <link rel="stylesheet" media="print" data-room-nonblocking-style data-room-startup-style data-room-startup="style" href="/style.css?v=<%= roomAssetVersions.stylesheet %>">
     <link rel="preload" as="script" href="/js/room/boot-runtime.js?v=<%= roomAssetVersions.runtime %>">
     <link rel="modulepreload" href="/script.js?v=<%= roomAssetVersions.mainScript %>">
+    <% if (piikPrototype) { %><meta name="voice-screen-sdk" content="/vendor/piik-client.js?v=<%= roomAssetVersions.piikClient %>"><% } %>
     <link rel="stylesheet" media="print" data-room-nonblocking-style href="/vendor/fontawesome/css/fontawesome.min.css">
     <link rel="stylesheet" media="print" data-room-nonblocking-style href="/vendor/fontawesome/css/solid.min.css">
     <link rel="stylesheet" media="print" data-room-nonblocking-style href="/vendor/fontawesome/css/regular.min.css">
@@ -217,10 +218,6 @@
         </div>
         <main class="room-stage" aria-label="屏幕共享舞台">
             <header class="share-stage-header"><button id="leaveStream" type="button">结束观看</button>
-                <div class="local-share-controls" data-local-share-controls hidden><span data-local-share-state role="status">正在共享</span>
-                    <button type="button" data-share-action="source"><i class="fas fa-exchange-alt" aria-hidden="true"></i>换画面</button>
-                    <button type="button" data-share-action="quality"><i class="fas fa-sliders-h" aria-hidden="true"></i>画质</button>
-                    <button type="button" data-share-action="stop"><i class="fas fa-stop" aria-hidden="true"></i>停止共享</button></div>
             </header>
             <section id="canvas" class="stage-canvas" aria-label="共享画面"><div id="video-grid"></div></section>
         </main>
@@ -247,7 +244,7 @@
         </aside>
 
     </div> 
-    <% if (piikPrototype) { %><script defer data-room-startup="screen" src="/vendor/piik-client.js?v=<%= roomAssetVersions.piikClient %>"></script><% } else { %><script defer data-room-startup="screen" src="/vendor/screen-sfu-client.js"></script><% } %>
+    <% if (!piikPrototype) { %><script defer data-room-startup="screen" src="/vendor/screen-sfu-client.js"></script><% } %>
     <script defer data-room-startup="runtime" src="/js/room/boot-runtime.js?v=<%= roomAssetVersions.runtime %>"></script>
     <script type="module" data-room-startup="module" src="/script.js?v=<%= roomAssetVersions.mainScript %>"></script>
 </body>

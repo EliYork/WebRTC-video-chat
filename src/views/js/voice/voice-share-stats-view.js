@@ -115,8 +115,10 @@
             if (details.open) render(technical, 'details');
         };
         details.addEventListener('toggle', () => update(cached));
-        const toggle = () => { panel.hidden = !panel.hidden; enabled.set(tile, !panel.hidden); update(cached); };
-        close.addEventListener('click', (event) => { event.stopPropagation(); toggle(); tile.querySelector('.voice-player-more')?.focus(); });
+        const syncButton = () => tile.querySelector('.voice-player-stats')?.setAttribute('aria-pressed', String(!panel.hidden));
+        const toggle = () => { panel.hidden = !panel.hidden; enabled.set(tile, !panel.hidden); syncButton(); update(cached); };
+        close.addEventListener('click', (event) => { event.stopPropagation(); toggle(); tile.querySelector('.voice-player-stats')?.focus(); });
+        syncButton();
         panel.addEventListener('dblclick', (event) => event.stopPropagation());
         update();
         return { update, toggle, isVisible: () => !panel.hidden, remove: () => panel.remove() };

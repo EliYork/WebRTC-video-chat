@@ -5,4 +5,9 @@ Dim shell, fs, scriptPath
 Set shell = CreateObject("WScript.Shell")
 Set fs = CreateObject("Scripting.FileSystemObject")
 scriptPath = fs.GetAbsolutePathName(fs.BuildPath(fs.GetParentFolderName(WScript.ScriptFullName), "..\..\scripts\preview-desktop.mjs"))
-shell.Run "node.exe """ & scriptPath & """", 0, False
+Dim command
+command = "node.exe """ & scriptPath & """"
+If WScript.Arguments.Count > 0 Then
+    If WScript.Arguments(0) = "--about" Then command = command & " --about"
+End If
+shell.Run command, 0, False

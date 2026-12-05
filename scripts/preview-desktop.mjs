@@ -60,7 +60,9 @@ try {
     if (!ready || closing) throw Error('Local preview server failed; see preview.log');
     writeFileSync(join(directory, 'latest.txt'), `${work}\n${origin}\n`);
     client = spawn(join(root, 'desktop/windows/node_modules/electron/dist/electron.exe'),
-        [join(root, 'desktop/windows'), `--preview-origin=${origin}`, ...(checking ? ['--smoke-test'] : [])], {
+        [join(root, 'desktop/windows'), `--preview-origin=${origin}`,
+            ...(process.argv.includes('--about') ? ['--preview-about'] : []),
+            ...(checking ? ['--smoke-test'] : [])], {
             cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
             env: { ...process.env, ELIYORK_PREVIEW_USER_DATA: join(work, 'profile'),
                 ...(checking ? { ELIYORK_TEST_ORIGIN: origin, ELIYORK_TEST_USER_DATA: join(work, 'profile'),

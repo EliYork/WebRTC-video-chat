@@ -73,6 +73,7 @@
 
     const RETRY_ON_RECONNECT = new Set([
         'ice-configuration-unavailable',
+        'screen-library-unavailable',
         'peer-recovery-failed',
         'socket-disconnected',
         'voice-join-failed',

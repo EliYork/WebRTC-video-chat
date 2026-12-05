@@ -1042,7 +1042,7 @@ test('screen options persist, rapid clicks start once, cancellation recovers, an
     assert.equal(fixture.refs.screenStatus.textContent, '已停止共享');
 });
 
-test('4K30 AV1 settings reach capture adapter and the dock shows sharing and actual audio state', async () => {
+test('4K30 AV1 settings reach the capture adapter without a redundant active sharing badge', async () => {
     const fixture = createFixture(); const { runtimeApi } = loadApis(fixture); const stub = createAdapterStub();
     const runtime = runtimeApi.createMediaDockRuntime({ root: fixture.root, adapter: stub.adapter }); runtime.init();
     fixture.refs.resolutionSelect.value = '2160p'; fixture.refs.resolutionSelect.dispatchEvent(new FakeEvent('change'));
@@ -1053,9 +1053,10 @@ test('4K30 AV1 settings reach capture adapter and the dock shows sharing and act
     assert.equal(stub.calls.get('startScreenShare')[0][0].frameRate, 30);
     assert.equal(stub.calls.get('startScreenShare')[0][0].codecMode, 'av1');
     stub.emit({ screenShareEnabled: true, screenShareRoute: { hasUplink: true, serverViewers: 0 } });
-    assert.match(fixture.refs.screenStatus.textContent, /^共享画面$/);
+    assert.equal(fixture.refs.screenStatus.classList.contains('hidden'), true);
     stub.emit({ screenShareEnabled: true, screenShareAudioActive: true });
-    assert.match(fixture.refs.screenStatus.textContent, /^共享画面和声音$/);
+    assert.equal(fixture.refs.screenStatus.classList.contains('hidden'), true);
+    assert.equal(fixture.refs.screenStatus.textContent, '');
     runtime.destroy();
 });
 

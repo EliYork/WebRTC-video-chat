@@ -1,9 +1,9 @@
 (function exposeShareWatchStatus(global) {
     'use strict';
     const manualResumeStreams = new WeakMap();
+    const CONNECT_TIMEOUT_MS = 15000;
 
-    // Read existing transport snapshots and player events. No capture, stats
-    // polling, retry policy or route changes belong in this presentation layer.
+    // Present transport snapshots and delegate any manual reconnect to the active receiver.
     const describe = ({ local, previewHidden, error, ended, connections = [], paused, ready, waiting, awaitingFrames } = {}) => {
         if (local) return previewHidden ? { state: 'preview-hidden', text: '' } : { state: 'playing', text: '' };
         if (error) return { state: 'error', text: '当前共享无法播放，请尝试重新进入频道。' };
@@ -17,9 +17,10 @@
         if (waiting) return { state: 'buffering', text: '画面正在缓冲…' };
         return { state: 'playing', text: '' };
     };
-    const createRuntime = ({ root, getSource } = {}) => {
+    const createRuntime = ({ root, getSource, canRetry, onRetry } = {}) => {
         const doc = root.ownerDocument;
-        let tile, video, stream, panel, label, resume, observer, timer, noticeTimer;
+        let tile, video, stream, panel, label, resume, retry, observer, timer, noticeTimer;
+        let noFramesSince, retryRevision = 0, retryPending = false;
         let initialized = false, disposed = false, waitingSince = 0;
         let resumeRevision = 0, failedResumeRevision = -1;
         const cleanups = [];
@@ -29,9 +30,12 @@
         };
         const release = () => {
             resumeRevision++;
+            retryRevision++;
+            noFramesSince = undefined;
+            retryPending = false;
             if (video) manualResumeStreams.delete(video);
             cleanups.splice(0).forEach((cleanup) => cleanup());
-            panel?.remove(); panel = label = resume = undefined;
+            panel?.remove(); panel = label = resume = retry = undefined;
             tile = video = stream = undefined; waitingSince = 0;
         };
         const syncStream = () => {
@@ -58,10 +62,18 @@
             // recovery must not race the user's click on the same stream.
             if (state.resume && video?.srcObject) manualResumeStreams.set(video, video.srcObject);
             else if (video) manualResumeStreams.delete(video);
-            if (tile.dataset.playbackState !== state.state) tile.dataset.playbackState = state.state;
-            if (label.textContent !== text) label.textContent = text;
-            panel.hidden = !text;
+            const connecting = ['connecting', 'reconnecting', 'interrupted'].includes(state.state);
+            if (connecting) noFramesSince ??= Date.now();
+            else noFramesSince = undefined;
+            const timedOut = connecting && Date.now() - noFramesSince >= CONNECT_TIMEOUT_MS;
+            const playbackState = timedOut ? 'connection-timeout' : state.state;
+            const displayedText = timedOut ? '暂未收到共享画面' : text;
+            if (tile.dataset.playbackState !== playbackState) tile.dataset.playbackState = playbackState;
+            if (label.textContent !== displayedText) label.textContent = displayedText;
+            panel.hidden = !displayedText;
             resume.hidden = !state.resume;
+            retry.hidden = !onRetry || !canRetry?.(tile.id) || (!timedOut && state.state !== 'error');
+            retry.disabled = retryPending;
         };
         const select = () => {
             if (disposed) return;
@@ -84,7 +96,23 @@
             panel = doc.createElement('div'); panel.className = 'share-watch-message no-drag'; panel.setAttribute('role', 'status');
             label = doc.createElement('span'); resume = doc.createElement('button');
             resume.type = 'button'; resume.textContent = '继续观看';
-            panel.append(label, resume); (tile.querySelector('.tile-body') || tile).append(panel);
+            retry = doc.createElement('button'); retry.type = 'button'; retry.textContent = '重新连接';
+            panel.append(label, resume, retry); (tile.querySelector('.tile-body') || tile).append(panel);
+            listen(retry, 'click', async () => {
+                if (retry.hidden || retryPending) return;
+                const revision = ++retryRevision;
+                const peerId = tile.id;
+                const previousDeadline = noFramesSince;
+                noFramesSince = Date.now();
+                retryPending = true;
+                update();
+                let requested = false;
+                try { requested = (await onRetry(peerId)) !== false; } catch { /* leave the retry available */ }
+                if (disposed || revision !== retryRevision) return;
+                retryPending = false;
+                if (!requested && noFramesSince !== undefined) noFramesSince = previousDeadline;
+                update();
+            });
             listen(resume, 'click', async () => {
                 syncStream();
                 const player = video, stream = player?.srcObject, targetLabel = label;

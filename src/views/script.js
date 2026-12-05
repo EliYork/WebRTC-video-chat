@@ -324,7 +324,7 @@ const clearIncomingVoiceAuthorization = () => {
     voiceTargetAuthorization = undefined;
     incomingVoiceCalls.clear();
 };
-screenSfuRuntime = (usingPiik ? window.PiikScreenMedia : window.VoiceScreenSfuRuntime).createRuntime({
+const createScreenRuntime = (api) => api.createRuntime({
     getVoiceQuality: () => connectionQuality.snapshot({ state: voiceSessionRuntime.getSnapshot().state, online: navigator.onLine !== false }),
     onPublicationFailure: (message) => {
         if (sharingNow || screenShareRequestPending) stopScreenShare(currentPeer);
@@ -371,6 +371,41 @@ screenSfuRuntime = (usingPiik ? window.PiikScreenMedia : window.VoiceScreenSfuRu
     },
     onWarning: (message, error) => console.warn('[screen-route]', message, error?.message || ''),
 });
+// Keep chat and room navigation independent from the media SDK download.
+const idleScreenRuntime = Object.freeze({
+    attachSocket() {}, leave() {}, receivePressure() {}, stopPublishing() {},
+    snapshot: () => ({}), getSendConnection: () => null, getRemoteSource: () => null,
+});
+screenSfuRuntime = usingPiik ? idleScreenRuntime : createScreenRuntime(window.VoiceScreenSfuRuntime);
+let screenLibraryLoad;
+const ensureScreenRuntime = () => {
+    if (screenSfuRuntime !== idleScreenRuntime) return Promise.resolve();
+    if (screenLibraryLoad) return screenLibraryLoad;
+    const url = document.querySelector('meta[name="voice-screen-sdk"]')?.content;
+    if (!url) return Promise.reject(new Error('screen-library-unavailable'));
+    screenLibraryLoad = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        const complete = () => {
+            window.clearTimeout(deadline);
+            script.onload = script.onerror = null;
+            try {
+                if (!window.PiikScreenMedia?.createRuntime) throw new Error('screen-library-unavailable');
+                const runtime = createScreenRuntime(window.PiikScreenMedia);
+                if (socket) runtime.attachSocket(socket);
+                screenSfuRuntime = runtime;
+                resolve();
+            } catch {
+                script.remove();
+                reject(new Error('screen-library-unavailable'));
+            }
+        };
+        const deadline = window.setTimeout(complete, 15000);
+        script.onload = script.onerror = complete;
+        script.src = url;
+        document.head.append(script);
+    }).finally(() => { screenLibraryLoad = undefined; });
+    return screenLibraryLoad;
+};
 const getDiagnosticQualitySource = (peerId) => {
         const { 原生共享音频, 原生采集, ...routeStatus } = screenSfuRuntime.snapshot();
         if (peerId === 'local-video') {
@@ -1643,6 +1678,7 @@ const setViewingRoom = (roomId, { updateHistory = true } = {}) => {
     clearTimeout(pendingCursorMove);
     lastCursorAnchor = undefined;
     viewingRoomId = roomId;
+    if (voiceSessionRuntime.getSnapshot().desiredVoiceState !== 'joined') selectedVoiceRoomId = roomId;
     syncRoomCompositionState();
     clearRemoteCursors();
     chatPanelRuntime?.setRoom(viewingRoomId);
@@ -2026,13 +2062,7 @@ const updateVideoTileStatus = (tile) => {
     }
 
     const isScreenShare = member.screenSharing === true;
-    const titleText = isScreenShare
-        ? isLocal
-            ? '我的屏幕'
-            : displayName
-        : isLocal
-          ? `${displayName}（我）`
-          : displayName;
+    const titleText = isLocal ? `${displayName}（我）` : displayName;
     const statusText = getMemberTileText(member);
 
     tileStatusUI.renderTileStatus(tile, {
@@ -3442,7 +3472,9 @@ const createPeerInstance = (roomToJoin, options) => {
 };
 const createPreparedPeerInstance = async (roomToJoin, { recreate = false } = {}) => {
     const session = voiceSessionRuntime.getSnapshot();
-    const [iceConfiguration, PeerClient] = await Promise.all([iceConfigRuntime.prepare(), loadPeerLibrary()]);
+    const [iceConfiguration, PeerClient] = await Promise.all([
+        iceConfigRuntime.prepare(), loadPeerLibrary(), ensureScreenRuntime(),
+    ]);
     const hex = bytes => Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
@@ -3595,6 +3627,7 @@ const leaveVoiceSession = (reason = 'user-leave') => {
     peer?.destroy?.();
     localPeerId = undefined;
     joinedVoiceRoomId = undefined;
+    selectedVoiceRoomId = nextRoomId || viewingRoomId;
     localVoiceMediaGeneration = 0;
     localVoiceSessionGeneration = 0;
     resetLocalVoiceState();
@@ -3644,7 +3677,7 @@ const joinVoiceChannel = (roomId) => {
     if (mediaOperationController.getSnapshot('camera').desired) void startCamera(currentPeer);
     void createPeerInstance(roomId).catch((error) => {
         if (voiceSessionRuntime.isCurrent(sessionEpoch))
-            voiceSessionRuntime.fail(error?.message === 'peer-library-unavailable' ? error.message : 'ice-configuration-unavailable');
+            voiceSessionRuntime.fail(['peer-library-unavailable', 'screen-library-unavailable'].includes(error?.message) ? error.message : 'ice-configuration-unavailable');
     });
     return true;
 };
@@ -3806,10 +3839,7 @@ window.VoicePlayerMenu.configure({
         if (percent > 0 && screenShareVolumeController.getSnapshot(peerId).muted)
             screenShareVolumeController.setMuted(peerId, false, { generation });
     },
-    onShareVolume: (event, tile) => showShareVolumeSlider(event, tile.dataset.peerId),
     beforeOpen: () => remoteVolumeUI.closePopover(),
-    showEvents: (tile) => callDiagnostics.showLogs({ shareOrdinal: callDiagnostics.getShareOrdinal(tile), host: tile }),
-    onVolume: showPeerVolumePopover,
 });
 document.addEventListener('voice:share-started', ({ detail }) => callDiagnostics.beginShare(detail.tile, detail.isLocal));
 document.addEventListener('voice:share-ended', ({ detail }) => callDiagnostics.endShare(detail.tile));
@@ -3944,7 +3974,7 @@ mediaDockAdapter = mediaDockAdapterApi.createMediaDockAdapter({
         copyRoomLink: () =>
             copyLinkUI.writeClipboardText(getChannelUrl(getCopyRoomId())),
         hangUp: () => leaveVoiceSession('media-dock-hangup'),
-        joinVoice: () => joinVoiceChannel(selectedVoiceRoomId || viewingRoomId),
+        joinVoice: () => joinVoiceChannel(viewingRoomId),
         leaveVoice: () => leaveVoiceSession('media-dock-leave'),
         refreshDevices: () => refreshMediaDeviceLists(),
         recoverAudio,
@@ -4042,6 +4072,16 @@ stageLayout.setChatConnection(chatPanelRoot.dataset.chatConnectionState || 'conn
 const shareWatchStatus = window.VoiceShareWatchStatus.createRuntime({
     root: mainLayout,
     getSource: getDiagnosticQualitySource,
+    canRetry: (peerId) => {
+        if (!screenSharers.has(peerId) || !joinedVoiceRoomId || !socket?.connected) return false;
+        if (usingPiik) return true;
+        const route = screenSfuRuntime.getReceiveRoute(peerId);
+        return route.available && ['auto', 'sfu'].includes(route.mode);
+    },
+    onRetry: (peerId) => {
+        if (!joinedVoiceRoomId || !screenSharers.has(peerId)) return false;
+        return screenSfuRuntime.retryWatch(peerId);
+    },
 });
 shareWatchStatus.init();
 window.addEventListener('pagehide', (event) => { if (!event.persisted) shareWatchStatus.destroy(); });

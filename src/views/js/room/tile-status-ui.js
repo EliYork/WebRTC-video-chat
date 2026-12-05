@@ -7,26 +7,18 @@
         element?.replaceChildren();
     };
 
-    const createStatusBadge = (
-        { key = '', label = '', icon = '' } = {},
-        { compact = false, header = false } = {}
-    ) => {
+    const createStatusBadge = ({ key = '', label = '', icon = '' } = {}) => {
         const badge = global.document.createElement('span');
         const badgeIcon = global.document.createElement('i');
 
-        badge.className = header
-            ? `tile-header-status tile-header-status-${key}`
-            : compact
-              ? `tile-badge tile-badge-${key}`
-              : `tile-status-badge tile-status-${key}`;
+        badge.className = `tile-header-status tile-header-status-${key}`;
         badge.title = label;
+        badge.setAttribute('role', 'img');
+        badge.setAttribute('aria-label', label);
         badgeIcon.className = icon;
+        badgeIcon.setAttribute('aria-hidden', 'true');
         badge.append(badgeIcon);
         global.VoicePresenceViewModel?.renderMicIcon?.(badge, key);
-
-        if (!compact || header) {
-            badge.append(global.document.createTextNode(label));
-        }
 
         return badge;
     };
@@ -57,32 +49,19 @@
         }
 
         if (title) {
+            title.title = titleText;
             title.style.display = display;
         }
     };
 
-    const renderTileBadges = (
-        tile,
-        statuses = [],
-        { headerOnly = false } = {}
-    ) => {
+    const renderTileBadges = (tile, statuses = []) => {
         const overlay = tile?.querySelector('.tile-overlay');
         const badges = tile?.querySelector('.tile-badges');
 
         clearChildren(overlay);
         clearChildren(badges);
 
-        statuses.forEach((status) => {
-            if (!headerOnly) {
-                overlay?.append(createStatusBadge(status));
-            }
-            badges?.append(
-                createStatusBadge(status, {
-                    compact: !headerOnly,
-                    header: headerOnly,
-                })
-            );
-        });
+        statuses.forEach((status) => badges?.append(createStatusBadge(status)));
     };
 
     const renderTilePlaceholder = (
@@ -90,7 +69,6 @@
         {
             avatarText = '',
             hasVideo = false,
-            statusText = '',
             titleText = '',
         } = {}
     ) => {
@@ -110,7 +88,7 @@
         );
         setText(
             placeholder.querySelector('.voice-placeholder-status'),
-            statusText
+            ''
         );
     };
 
@@ -127,13 +105,9 @@
 
         updateTileStatusClasses(tile, state);
         renderTileHeader(tile, state);
-        renderTileBadges(tile, state.statuses || [], {
-            headerOnly: state.isScreenShare === true,
-        });
+        renderTileBadges(tile, state.statuses || []);
         renderTilePlaceholder(tile, state);
-        renderTileFooter(tile, state.statusText, {
-            hidden: state.isScreenShare === true,
-        });
+        renderTileFooter(tile, '', { hidden: true });
     };
 
     global.VoiceTileStatusUI = {

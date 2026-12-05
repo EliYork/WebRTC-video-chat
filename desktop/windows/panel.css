@@ -373,37 +373,13 @@ input {
     color: var(--muted);
     font-size: 13px;
 }
-.close-option {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    padding: 14px;
-    margin-bottom: 10px;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--panel);
-    cursor: pointer;
-}
-.close-option:has(input:checked) {
-    border-color: var(--accent);
-    background: var(--soft);
-}
-.close-option:has(input:disabled) {
-    opacity: 0.6;
-    cursor: default;
-}
-.close-option input {
-    margin: 5px 0 0;
-    flex: none;
-}
-.close-option strong,
-.close-option small {
-    display: block;
-}
-.close-option small {
-    font-size: 12px;
+.close-options {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding-inline-start: 20px;
     color: var(--muted);
-    margin-top: 3px;
+    font-size: 13px;
 }
 .remember-choice {
     display: flex;
@@ -414,6 +390,7 @@ input {
 }
 #close-choice .confirm-actions {
     margin-top: 20px;
+    flex-wrap: wrap;
 }
 @keyframes spin {
     to {
@@ -484,6 +461,13 @@ html:has(#about:not([hidden])), body:has(#about:not([hidden])) { height: 100%; o
 #about .status-heading { min-height: 0; margin-block: 8px; }
 #about .update-actions { margin-top: 10px; }
 #about .details { margin-block: 5px 10px; }
+#about .details dl div { justify-content: flex-start; gap: 12px; }
+#about .details dt { width: 5em; }
+#about .details dd { text-align: start; }
+#client-version { font-size: 15px; font-weight: 500; color: var(--muted); }
+#about .window-preferences { border: 0; border-radius: 0; background: transparent; }
+#about .window-preferences label { font-size: 14px; font-weight: 600; color: var(--text); }
+#about .window-preferences select { background: var(--panel); }
 #journal { width: min(560px, 94vw); max-height: 85dvh; box-sizing: border-box; overflow: auto;
     border: 1px solid var(--line); border-radius: 14px; padding: 0 20px; color: var(--text); background: var(--panel); }
 #journal::backdrop { background: rgb(45 33 41 / 30%); }

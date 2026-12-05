@@ -512,7 +512,7 @@
             if (browserHint) browserHint.hidden = !browserUnsupported;
             setText(browserHint, browserUnsupported ? '可在电脑浏览器或 Windows 客户端发起共享。' : '');
             setText(refs.screenStartButton, screenPending ? '正在处理…' : sharing ? (editorMode === 'quality' ? '应用画质' : '切换来源') : native ? '开始共享' : '选择画面');
-            refs.screenStatus.classList.toggle('hidden', !sharing && !screenPending && !observedSharing);
+            refs.screenStatus.classList.toggle('hidden', !screenPending && (sharing || !observedSharing));
             refs.resolutionSelect.value = resolutionPreset;
             refs.frameRateSelect.value = String(frameRate);
             refs.resolutionSelect.disabled = screenSelectDisabled;
@@ -531,15 +531,11 @@
             if (vp8Option) { vp8Option.hidden = native; vp8Option.disabled = native; }
             const av1Option = screenField('[data-screen-share-codec] option[value="av1"]');
             setText(av1Option, native ? 'AV1 硬件编码' : 'AV1 优先（实验）');
-            const stateText = screenPending ? '正在处理共享…' : sharing ? (lastSnapshot.screenShareAudioActive ? '共享画面和声音' : '共享画面') : '已停止共享';
+            const stateText = screenPending ? '正在处理共享…' : sharing ? '' : '已停止共享';
             setText(refs.screenStatus, stateText);
             refs.screenStatus.dataset.shareState = screenPending ? 'pending' : sharing ? 'active' : 'stopped';
-            const stageControls = global.document.querySelector?.('[data-local-share-controls]');
-            if (stageControls) {
-                stageControls.hidden = !sharing && !screenPending;
-                setText(stageControls.querySelector('[data-local-share-state]'), stateText);
-                stageControls.querySelectorAll('[data-share-action]').forEach(button => { button.disabled = screenPending && button.dataset.shareAction !== 'stop'; });
-            }
+            const inlineShareSettings = global.document.querySelector?.('[data-inline-share-settings]');
+            if (inlineShareSettings) inlineShareSettings.disabled = screenPending;
             const stopButton = screenField('[data-share-action="stop"]');
             if (stopButton) stopButton.hidden = !sharing && !screenPending;
             const provider = screenField('[data-screen-share-provider]');
@@ -555,7 +551,7 @@
             screenPanel()?.querySelectorAll('[data-screen-share-audio], [data-screen-share-bitrate], [data-native-audio-mode], [data-native-audio-target]').forEach(el => { el.disabled = screenPending; });
             const routeMode = screenField('[data-screen-share-route-mode]');
             if (routeMode) routeMode.disabled = sharing || screenPending;
-            setText(screenField('[data-share-dialog-title]'), sharing ? (editorMode === 'quality' ? '调整共享画质' : '切换共享内容') : '选择共享内容');
+            setText(screenField('[data-share-dialog-title]'), sharing ? (editorMode === 'quality' ? '调整共享画质' : '共享设置') : '选择共享内容');
             const old = lastSnapshot.screenShareOptions;
             const audioMode = screenField('[data-native-audio-mode]')?.value || 'none';
             const audio = native ? audioMode !== 'none' : screenField('[data-screen-share-audio]')?.checked === true;

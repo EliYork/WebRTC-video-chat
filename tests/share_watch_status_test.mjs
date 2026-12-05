@@ -59,7 +59,7 @@ test('watch status follows existing players, ignores stale transport reports and
     assert.equal(notice.hidden, true);
 });
 
-const resumeFixture = () => {
+const resumeFixture = (options = {}) => {
     let tick, now = 10000;
     const source = {};
     const doc = createDocument();
@@ -75,13 +75,32 @@ const resumeFixture = () => {
         setInterval(callback) { tick = callback; }, clearInterval() {}, setTimeout() {}, clearTimeout() {} };
     vm.runInNewContext(readFileSync(new URL('../src/views/js/voice/share-watch-status.js', import.meta.url), 'utf8'),
         { window: localWindow, Date: { now: () => now } });
-    const runtime = localWindow.VoiceShareWatchStatus.createRuntime({ root, getSource: () => source });
+    const runtime = localWindow.VoiceShareWatchStatus.createRuntime({ root, getSource: () => source, ...options });
     runtime.init();
-    return { runtime, tile, video, source, global: localWindow, button: tile.querySelector('button'), label: tile.querySelector('span'),
+    return { runtime, tile, video, source, global: localWindow, button: tile.querySelector('button'), retry: tile.querySelectorAll('button')[1], label: tile.querySelector('span'),
         tick: () => tick(), advance: ms => { now += ms; },
         emit: type => video.listeners.get(type).forEach(handler => handler()) };
 };
 const settleResume = () => new Promise(resolve => setImmediate(resolve));
+
+test('first-frame timeout offers a single targeted retry and accepts late frames', async () => {
+    const requested = [];
+    const f = resumeFixture({ canRetry: () => true, onRetry: id => requested.push(id) });
+    f.tile.id = 'remote-screen';
+    f.video.paused = false; f.video.readyState = 0; f.video.videoWidth = 0; f.tick();
+    assert.equal(f.tile.dataset.playbackState, 'connecting');
+    f.advance(14999); f.tick(); assert.equal(f.retry.hidden, true);
+    f.advance(1); f.tick(); assert.equal(f.tile.dataset.playbackState, 'connection-timeout');
+    assert.equal(f.retry.hidden, false);
+    f.retry.click(); f.retry.click(); await settleResume();
+    assert.deepEqual(requested, ['remote-screen']);
+    assert.equal(f.tile.dataset.playbackState, 'connecting');
+    f.advance(15000); f.tick(); assert.equal(f.retry.hidden, false);
+    f.video.readyState = 2; f.video.videoWidth = 1280; f.emit('playing');
+    assert.equal(f.retry.hidden, true);
+    assert.equal(f.tile.dataset.playbackState, 'playing');
+    f.runtime.destroy();
+});
 
 test('visible resume owns only its paused stream and releases ownership on resume, replacement and teardown', () => {
     const f = resumeFixture(); const shouldDefer = f.global.VoiceShareWatchStatus.shouldDeferPlaybackRecovery;

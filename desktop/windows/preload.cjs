@@ -27,6 +27,57 @@ ipcRenderer.on('voice:notice', (_event, value) => { notice = value; showNotice()
 ipcRenderer.on('voice:copy-call-diagnostics', () => document.querySelector('[data-copy-call-diagnostics]')?.click());
 ipcRenderer.on('voice:show-call-logs', () => document.querySelector('[data-show-call-logs]')?.click());
 
+const windowPaths = {
+    minimize: 'M3 8h10',
+    maximize: 'M3.5 3.5h9v9h-9z',
+    restore: 'M6 3h7v7M3 6h7v7H3z',
+    close: 'm4 4 8 8m0-8-8 8',
+};
+let maximizeButton, maximizeIcon;
+function renderWindowState(state) {
+    if (!maximizeButton || !state) return;
+    const label = state.maximized ? '还原窗口' : '最大化';
+    maximizeButton.title = label;
+    maximizeButton.setAttribute('aria-label', label);
+    maximizeIcon.setAttribute('d', state.maximized ? windowPaths.restore : windowPaths.maximize);
+}
+ipcRenderer.on('voice:window-state', (_event, state) => renderWindowState(state));
+function appendWindowButtons(header) {
+    const controls = document.createElement('div');
+    controls.className = 'desktop-window-controls';
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', '窗口控制');
+    const svgNamespace = 'http://www.w3.org/2000/svg';
+    for (const [action, label, glyph] of [
+        ['minimize', '最小化', 'minimize'],
+        ['toggle-maximize', '最大化', 'maximize'],
+        ['close', '关闭窗口', 'close'],
+    ]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.windowControl = action;
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        const svg = document.createElementNS(svgNamespace, 'svg');
+        svg.setAttribute('viewBox', '0 0 16 16');
+        svg.setAttribute('aria-hidden', 'true');
+        const path = document.createElementNS(svgNamespace, 'path');
+        path.setAttribute('d', windowPaths[glyph]);
+        svg.append(path);
+        button.append(svg);
+        controls.append(button);
+        if (glyph === 'maximize') {
+            maximizeButton = button;
+            maximizeIcon = path;
+        }
+        button.addEventListener('click', (event) => {
+            if (event.isTrusted) void ipcRenderer.invoke('voice:window-control', action).catch(() => {});
+        });
+    }
+    header.append(controls);
+    void ipcRenderer.invoke('voice:window-control', 'state').then(renderWindowState).catch(() => {});
+}
+
 let updateButton, updateState, updateAction;
 function renderUpdateButton() {
     if (!updateButton) return;
@@ -104,7 +155,7 @@ window.addEventListener('DOMContentLoaded', () => {
     menu.title = '客户端设置（右键打开应用菜单）';
     menu.setAttribute('aria-label', '客户端设置');
     menu.textContent = '⚙ 设置';
-    menu.addEventListener('click', () => ipcRenderer.invoke('voice:update-toolbar-action', 'about').catch(() => {}));
+    menu.addEventListener('click', () => ipcRenderer.invoke('voice:menu').catch(() => {}));
     menu.addEventListener('contextmenu', event => {
         event.preventDefault();
         void ipcRenderer.invoke('voice:menu').catch(() => {});
@@ -133,6 +184,7 @@ window.addEventListener('DOMContentLoaded', () => {
         ipcRenderer.invoke('voice:refresh').catch(() => {});
     });
     header.append(refresh);
+    appendWindowButtons(header);
     // The boot recovery action must use the same confirmation as Ctrl+R.
     document.addEventListener('click', (event) => {
         if (!event.target.closest('[data-room-reload]')) return;

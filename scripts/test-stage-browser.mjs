@@ -693,7 +693,7 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false }, a);
     await viewportReady(a, 1920, 1080);
     await screenshot(a, 'sharing-local-preview-hidden');
-    await click(a, '#video-grid .local-screen-preview-toggle');
+    await click(a, '#local-video .local-screen-preview-toggle');
     await wait(() => evaluate(a, `document.querySelector('#local-video video')?.srcObject?.getVideoTracks()[0] ===
         __stageProbe.shares[0].getVideoTracks()[0]`), 'showing the preview attaches the existing capture');
     const layouts = [];
@@ -770,9 +770,8 @@ try {
         if (width === 390) await screenshot(b, 'mobile-microphone-settings');
         await tap(b, '#stageStageToggle');
         await wait(() => evaluate(b, `!document.querySelector('[data-device-popover="mic"]').classList.contains('is-open')`), `tapping outside dismisses settings at ${width}x${height}`);
-        await tap(b, '#video-grid > .is-stage-focus .voice-player-more');
-        assert.equal(await evaluate(b, `document.querySelector('.voice-player-menu').textContent.includes('连接方式') && document.querySelector('.voice-player-menu').textContent.includes('调整音量')`), true, 'secondary share controls remain accessible');
-        await tap(b, '.voice-player-menu button:nth-child(4)');
+        await tap(b, '#video-grid > .is-stage-focus video');
+        await tap(b, '#video-grid > .is-stage-focus .share-picture-controls .voice-route-toggle');
         await wait(() => evaluate(b, `document.querySelector('.voice-route-dialog')?.open`), 'mobile share menu opens the real route dialog');
         await tap(b, '.voice-route-dialog .voice-route-close');
         await wait(() => evaluate(b, `!document.querySelector('.voice-route-dialog')?.open`), 'touch closes route dialog');
@@ -794,8 +793,8 @@ try {
     await screenshot(b, 'mobile-resume');
     await tap(b, '#video-grid > .is-stage-focus .share-watch-message button');
     await wait(() => evaluate(b, `document.querySelector('#video-grid > .is-stage-focus').dataset.playbackState === 'playing'`), 'resume action plays original screen video');
-    await tap(b, '#video-grid > .is-stage-focus .voice-player-more');
-    await evaluate(b, `[...document.querySelectorAll('.voice-player-menu button')].find(n=>n.textContent === '网页内全屏').click()`);
+    await tap(b, '#video-grid > .is-stage-focus video');
+    await tap(b, '#video-grid > .is-stage-focus .share-picture-controls .web-fullscreen-btn');
     await wait(() => evaluate(b, `document.querySelector('.is-web-fullscreen')?.classList.contains('is-immersive-player')`), 'mobile immersive player');
     await screenshot(b, 'mobile-fullscreen-controls');
     await wait(() => evaluate(b, `document.querySelector('.is-web-fullscreen').classList.contains('player-controls-hidden')`), 'fullscreen controls auto-hide');
@@ -864,8 +863,7 @@ try {
     await send('Input.dispatchKeyEvent', { type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27 }, b);
     await send('Input.dispatchKeyEvent', { type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27 }, b);
     await wait(() => evaluate(b, `!document.querySelector('[data-device-popover="mic"]').classList.contains('is-open') && document.querySelector('#main').dataset.mobilePanel === 'stage'`), 'close request dismisses only device settings');
-    await tap(b, '#video-grid > .is-stage-focus .voice-player-more');
-    await tap(b, '.voice-player-menu button:first-child');
+    await tap(b, '#video-grid > .is-stage-focus .voice-player-stats');
     await wait(() => evaluate(b, `document.querySelector('#video-grid > .is-stage-focus .voice-share-stats')?.hidden === false`), 'real video statistics open');
     await wait(() => evaluate(b, `document.querySelector('#video-grid > .is-stage-focus .voice-share-stats').textContent.includes('解码 FPS')`), 'statistics distinguish decode and playback');
     await screenshot(b, 'mobile-video-statistics');

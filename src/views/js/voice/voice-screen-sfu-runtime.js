@@ -804,7 +804,7 @@
             'server-resource-limit': '服务器资源不足，当前使用 P2P',
             'publication-unavailable': '这位共享者尚未提供服务器转发，当前使用 P2P',
         })[reason] || '服务器转发不可用，当前使用 P2P';
-        const setReceiveRoute = async (peerId, mode) => {
+        const setReceiveRoute = async (peerId, mode, { retry = false } = {}) => {
             if (!peerId || !['auto', 'p2p', 'sfu', 'p2p-first'].includes(mode) || receivePreferences.get(peerId)?.pending)
                 return getReceiveRoute(peerId);
             const preference = { mode, pending: true, error: '', startedAt: Date.now(), fallback: false };
@@ -829,7 +829,9 @@
                     if (!publication) throw new Error('publication-unavailable');
                     // An explicit retry is allowed; automatic discovery retains
                     // the original cooldown after receiver failure.
-                    if (mode === 'sfu') receiverCooldowns.delete(publication.id);
+                    if (mode === 'sfu' || retry) receiverCooldowns.delete(publication.id);
+                    if (retry && subscriptions.has(publication.id)) await releaseSubscription(publication.id, token);
+                    if (!current(token) || receivePreferences.get(peerId) !== preference) return getReceiveRoute(peerId);
                     await subscribe(publication, token);
                     if (mode === 'sfu' && getReceiveRoute(peerId).route !== 'sfu' && !preference.error)
                         throw new Error('unavailable');
@@ -1006,6 +1008,11 @@
             },
             getReceiveRoute,
             setReceiveRoute,
+            retryWatch(peerId) {
+                const mode = receiveMode(peerId);
+                if (!session || !config.enabled || !Device || mode === 'p2p' || mode === 'p2p-first') return false;
+                return setReceiveRoute(peerId, mode, { retry: true });
+            },
             forgetPeer(peerId) {
                 receivePreferences.delete(peerId);
                 p2pSamples.delete(peerId);

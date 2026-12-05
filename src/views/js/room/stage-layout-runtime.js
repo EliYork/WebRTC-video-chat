@@ -112,7 +112,7 @@
             }
         };
         const renderControls = () => {
-            const sharing = Boolean(selectedId);
+            const sharing = Boolean(selectedId && selectedId !== 'local-video');
             root.dataset.stageMode = sharing ? 'sharing' : 'voice';
             root.dataset.viewportMode = compact ? 'compact' : 'wide';
             root.classList.toggle('stage-chat-closed', !chatOpen);
@@ -206,15 +206,12 @@
         const displayShare = (id) => {
             const changed = selectedId !== id;
             selectedId = id;
-            const selfCard = proxies.get('local-video');
-            if (selfCard) selfCard.hidden = id === 'local-video' && !cameraPreviews.has('local-video');
-            root.classList.toggle('has-share-members', id === 'local-video' &&
-                Array.from(members.children).some(card => !card.hidden));
             for (const tile of activeShares) {
-                const active = tile.id === id;
+                const inline = tile.id === 'local-video';
+                const active = tile.id === id && !inline;
                 tile.classList.toggle('is-stage-focus', active);
-                tile.inert = !active;
-                tile.setAttribute('aria-hidden', String(!active));
+                tile.inert = !inline && !active;
+                tile.setAttribute('aria-hidden', String(!inline && !active));
             }
             for (const row of root.querySelectorAll?.('.channel-member') || []) {
                 const active = Boolean(id && (row.dataset.peerId === id || (id === 'local-video' && row.classList.contains('is-local'))));
@@ -307,16 +304,27 @@
             activeShares = tiles.filter((tile) => getMember(tile).screenSharing === true);
             const shareIds = new Set(activeShares.map((tile) => tile.id));
             for (const [id, proxy] of proxies) {
-                if (!shareIds.has(id)) { releaseCameraPreview(id); proxy.remove(); proxies.delete(id); }
+                if (!shareIds.has(id) || id === 'local-video') { releaseCameraPreview(id); proxy.remove(); proxies.delete(id); }
             }
             for (const id of speaking.keys()) if (!liveIds.has(id)) speaking.delete(id);
             tiles.forEach((tile) => {
                 const member = getMember(tile);
                 const sharing = shareIds.has(tile.id);
-                tile.classList.toggle('member-card', !sharing);
+                const inline = sharing && tile.id === 'local-video';
+                tile.classList.toggle('member-card', !sharing || inline);
+                tile.classList.toggle('is-local-share-card', inline);
                 tile.classList.toggle('is-speaking', speaking.has(tile.id));
-                tile.setAttribute('role', sharing ? 'group' : 'listitem');
-                if (sharing) {
+                tile.setAttribute('role', sharing && !inline ? 'group' : 'listitem');
+                if (tile.id === 'local-video') {
+                    const settings = tile.querySelector('.inline-share-settings');
+                    if (inline && !settings) {
+                        const control = button('共享设置', 'inline-share-settings no-drag');
+                        control.setAttribute('data-inline-share-settings', '');
+                        control.dataset.shareAction = 'source';
+                        tile.querySelector('.tile-header-actions')?.prepend(control);
+                    } else if (!inline) settings?.remove();
+                }
+                if (sharing && !inline) {
                     place(tile, stage);
                     const proxy = ensureProxy(tile, member);
                     place(proxy, members);
@@ -389,7 +397,7 @@
             init, sync, focusShare, setChatOpen, setChannelsOpen, setSpeaking, showStage,
             syncViewport,
             notifyChatMessage, resetUnread, resetChatRoom, setChatConnection,
-            snapshot: () => ({ mode: selectedId ? 'sharing' : 'voice', selectedId, chatOpen, channelsOpen, unread, shareIds: activeShares.map((tile) => tile.id) }),
+            snapshot: () => ({ mode: selectedId && selectedId !== 'local-video' ? 'sharing' : 'voice', selectedId, chatOpen, channelsOpen, unread, shareIds: activeShares.map((tile) => tile.id) }),
             destroy: () => {
                 disposed = true;
                 savedChatPosition = undefined;

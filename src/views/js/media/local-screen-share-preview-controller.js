@@ -50,14 +50,12 @@
             if (!placeholder || placeholder.parentElement !== target) {
                 placeholder?.remove?.();
                 placeholder = global.document.createElement('div');
-                const title = global.document.createElement('strong');
                 const status = global.document.createElement('span');
 
                 placeholder.className = 'local-screen-preview-placeholder';
-                placeholder.setAttribute('role', 'status');
-                title.textContent = '本地预览已隐藏';
-                status.textContent = '屏幕仍在共享';
-                placeholder.append(title, status);
+                status.setAttribute('role', 'status');
+                status.textContent = '本地预览已隐藏，屏幕仍在共享';
+                placeholder.append(status);
                 target.append(placeholder);
             }
         };

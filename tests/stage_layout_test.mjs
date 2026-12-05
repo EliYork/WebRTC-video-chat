@@ -111,23 +111,22 @@ test('member departure, camera and speaking changes keep one card per member', (
     assert.equal(f.document.getElementById('member-count').textContent, '1 人');
 });
 
-test('hidden local screen preview remains a share; distinct camera preview is silent and releases no tracks', () => {
-    const f = fixture(); const local = f.add('local-video', true);
-    local.classList.add('is-local-preview-hidden'); local.querySelector('video').srcObject = null;
-    let stopped = 0; const camera = { readyState: 'live', stop() { stopped++; } };
-    Object.assign(f.state.get('local-video'), { cameraOn: true, cameraStream: { getVideoTracks: () => [camera] } });
-    f.runtime.sync(); assert.equal(f.runtime.snapshot().mode, 'sharing');
-    assert.equal(f.members.querySelector('.stage-member-proxy').hidden, false);
-    const preview = f.members.querySelector('video'); assert.equal(preview.muted, true);
-    assert.equal(preview.srcObject.tracks[0], camera); assert.deepEqual(preview.srcObject.getAudioTracks(), []);
-    const stream = preview.srcObject; f.runtime.sync(); assert.equal(preview.srcObject, stream);
-    f.state.get('local-video').cameraOn = false; f.runtime.sync();
-    assert.equal(f.members.querySelector('.stage-member-proxy').hidden, true);
-    assert.equal(f.root.classList.contains('has-share-members'), false);
-    f.add('friend'); f.runtime.sync();
-    assert.equal(f.root.classList.contains('has-share-members'), true);
-    assert.equal(preview.srcObject, null); assert.equal(stopped, 0);
-    assert.equal(local.querySelector('video').srcObject, null, 'preview stays hidden');
+test('the same local player remains in its member slot while sharing, hiding and stopping preview', () => {
+    const f = fixture(); const local = f.add('local-video'); const friend = f.add('friend');
+    f.runtime.sync();
+    const player = local.querySelector('video'); const stream = player.srcObject;
+    f.state.get('local-video').screenSharing = true; f.runtime.sync();
+    assert.equal(f.runtime.snapshot().mode, 'voice');
+    assert.deepEqual(f.members.children, [local, friend]);
+    assert.equal(local.querySelector('video'), player);
+    assert.equal(player.srcObject, stream);
+    assert.equal(local.querySelector('.inline-share-settings').dataset.shareAction, 'source');
+    local.classList.add('is-local-preview-hidden'); player.srcObject = null; f.runtime.sync();
+    assert.deepEqual(f.members.children, [local, friend]);
+    assert.equal(player.srcObject, null);
+    f.state.get('local-video').screenSharing = false; f.runtime.sync();
+    assert.equal(local.querySelector('.inline-share-settings'), null);
+    assert.deepEqual(f.members.children, [local, friend]);
 });
 
 test('desktop chat starts expanded; phones start on stage and preserve explicit navigation', () => {

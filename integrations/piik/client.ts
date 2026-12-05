@@ -1170,7 +1170,11 @@ function createRuntime({
         nativeShareVolume(stream: MediaStream) {
             const owner = nativeCapture.get(stream);
             if (!owner) return null;
-            return { hasAudio: owner.audio && owner.client.health.nativeMedia.shareAudioGain, volume: (owner.desiredGain ?? owner.confirmedGain ?? 100) / 100 };
+            return {
+                hasAudio: Boolean(owner.audio),
+                canAdjust: Boolean(owner.audio && owner.client.health.nativeMedia.shareAudioGain),
+                volume: (owner.desiredGain ?? owner.confirmedGain ?? 100) / 100,
+            };
         },
         async setNativeShareVolume(stream: MediaStream, percent: number) {
             const owner = nativeCapture.get(stream);
@@ -1327,6 +1331,15 @@ function createRuntime({
         getSendConnection: () => null,
         getSendHealth: () => null,
         getReceiverHealth: () => [],
+        retryWatch(peerId: string) {
+            if (!session || !socket?.connected || peerId === session.peerId) return false;
+            const share = remoteShares.find(item => item.peerId === peerId);
+            if (!share) return false;
+            clearWatchRetry(share.id);
+            dispose(watchers.get(share.id));
+            void reconcile();
+            return true;
+        },
         getReceiveRoute: () => ({ mode: 'p2p' }),
         setReceiveRoute: () => {},
         observeSender: () => {},

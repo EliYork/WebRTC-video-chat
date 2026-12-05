@@ -41,7 +41,7 @@ app.whenReady().then(async () => {
         restored = false;
         let shows = 0;
         win = new BrowserWindow({show:false,backgroundColor:'#fbf7f9',titleBarStyle:'hidden',
-            titleBarOverlay:{color:'#f4ebf0',symbolColor:'#49333f',height:40},
+            titleBarOverlay:false,
             webPreferences:{preload:join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,backgroundThrottling:false}});
         win.webContents.setAudioMuted(true);
         // Exercise the production reveal branch without exposing a test window.

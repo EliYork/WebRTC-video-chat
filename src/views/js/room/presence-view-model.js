@@ -56,7 +56,8 @@
     };
 
     const getMemberStatusIcons = (member = {}) => {
-        const statuses = [getMemberMicStatus(member)];
+        const mic = getMemberMicStatus(member);
+        const statuses = mic.key === 'speaking' ? [] : [mic];
 
         if (member.cameraOn) {
             statuses.push({
@@ -74,7 +75,7 @@
             statuses.push({
                 key: 'screen',
                 label: '共享中',
-                icon: 'far fa-newspaper',
+                icon: 'fas fa-desktop',
             });
         }
 

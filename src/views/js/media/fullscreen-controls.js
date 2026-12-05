@@ -102,7 +102,7 @@
         entry.webButton.title = label;
         entry.webButton.setAttribute('aria-label', label);
         entry.webButton.setAttribute('aria-pressed', String(active));
-        entry.webButton.textContent = active ? '▣' : '□';
+        syncFullscreenIcon(entry.webButton, active, true);
         syncButtonState(entry.button, entry.tile);
     };
     const exitWebFullscreen = () => {
@@ -121,8 +121,28 @@
 
     const getButtonLabel = (isActive) => (isActive ? '退出全屏' : '全屏');
 
-    const getIconClass = (isActive) =>
-        isActive ? 'fas fa-compress' : 'fas fa-expand';
+    const syncFullscreenIcon = (button, active, insidePage = false) => {
+        const namespace = 'http://www.w3.org/2000/svg';
+        let path = button.querySelector('path');
+        if (!path) {
+            const svg = global.document.createElementNS(namespace, 'svg');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('width', '16');
+            svg.setAttribute('height', '16');
+            svg.setAttribute('fill', 'none');
+            svg.setAttribute('stroke', 'currentColor');
+            svg.setAttribute('stroke-width', '2');
+            svg.setAttribute('stroke-linecap', 'round');
+            svg.setAttribute('stroke-linejoin', 'round');
+            svg.setAttribute('aria-hidden', 'true');
+            path = global.document.createElementNS(namespace, 'path');
+            svg.append(path);
+            button.append(svg);
+        }
+        const diagonal = active ? 'M15 3v6h6 M3 15h6v6' : 'M15 3h6v6 M3 15v6h6';
+        const otherCorners = active ? 'M9 3v6H3 M21 15h-6v6' : 'M9 3H3v6 M21 15v6h-6';
+        path.setAttribute('d', insidePage ? `${diagonal} ${otherCorners}` : diagonal);
+    };
 
     const syncButtonState = (button, tile) => {
         if (!button) {
@@ -131,19 +151,7 @@
 
         const isActive = Boolean(tile && getFullscreenElement() === tile);
         const label = getButtonLabel(isActive);
-        const morphSynced = global.VoiceMorphIconUI?.syncButtonIcon?.(
-            button,
-            isActive ? 'minimize' : 'maximize'
-        );
-        if (!morphSynced) {
-            let icon = button.querySelector('i');
-            if (!icon) {
-                icon = global.document.createElement('i');
-                icon.setAttribute('aria-hidden', 'true');
-                button.append(icon);
-            }
-            icon.className = getIconClass(isActive);
-        }
+        syncFullscreenIcon(button, isActive);
         button.title = label;
         button.setAttribute('aria-label', label);
         button.setAttribute('aria-pressed', String(isActive));
@@ -337,7 +345,7 @@
                 tile.classList.remove('player-controls-hidden');
                 if (!entry.immersive) return;
                 entry.controlsTimer = global.setTimeout?.(() => {
-                    const editing = entry.keyboardActive || tile.querySelector('.voice-player-menu, .voice-share-stats:not([hidden]), dialog[open], .peer-volume-popover');
+                    const editing = entry.keyboardActive || tile.querySelector('.player-share-volume-panel:not([hidden]), .voice-share-stats:not([hidden]), dialog[open], .peer-volume-popover');
                     if (editing) { entry.reveal(); return; }
                     tile.classList.add('player-controls-hidden');
                 }, 3000);
@@ -352,7 +360,7 @@
             };
             entry.keyboard = () => { entry.keyboardActive = true; entry.reveal(); };
             entry.focusout = () => {
-                if (!tile.querySelector('.tile-header')?.contains(global.document.activeElement)) entry.keyboardActive = false;
+                if (!global.document.activeElement?.closest?.('.tile-header, .share-picture-controls')) entry.keyboardActive = false;
                 entry.reveal();
             };
             tile.addEventListener('pointermove', entry.pointer);
@@ -402,7 +410,7 @@
                 });
             };
             entry.handleDoubleClick = (event) => {
-                if (event.target?.closest?.('.no-drag')) {
+                if (event.target?.closest?.('.no-drag') || tile.classList.contains('is-local-preview-hidden')) {
                     return;
                 }
                 void entry.toggle(event);

@@ -11,7 +11,8 @@ const presentableScript = `new Promise((resolve, reject) => {
             main && getComputedStyle(main).display === 'grid' &&
             getComputedStyle(main).visibility === 'visible' &&
             header && getComputedStyle(header).position === 'fixed' &&
-            header.querySelector('.desktop-refresh') && header.querySelector('.desktop-menu')) {
+            header.querySelector('.desktop-refresh') && header.querySelector('.desktop-menu') &&
+            header.querySelectorAll('.desktop-window-controls button').length === 3) {
             requestAnimationFrame(() => requestAnimationFrame(resolve));
         } else setTimeout(check, 50);
     };

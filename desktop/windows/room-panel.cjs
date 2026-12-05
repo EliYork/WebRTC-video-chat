@@ -2,8 +2,11 @@ const { WebContentsView } = require('electron');
 const { EventEmitter } = require('node:events');
 const { join } = require('node:path');
 
+const ABOUT_SCRIM_CSS = 'html::after { content: ""; position: fixed; inset: 0; z-index: 2147483647; background: rgba(33, 26, 40, .42); pointer-events: auto; }';
+
 // Local content stays isolated from the remote room, inside the same native window.
-function createRoomPanel(parent, preload, hidden, floating = false) {
+function createRoomPanel(parent, preload, hidden, floating = false, dimBackground = false) {
+    const room = parent.webContents;
     const view = new WebContentsView({ webPreferences: {
         preload: join(__dirname, preload), sandbox: true, contextIsolation: true, nodeIntegration: false,
         backgroundThrottling: !hidden, offscreen: hidden,
@@ -11,7 +14,23 @@ function createRoomPanel(parent, preload, hidden, floating = false) {
     const contents = view.webContents;
     const panel = new EventEmitter();
     let closed = false;
-    let position, dragOrigin;
+    let position, dragOrigin, scrimKey;
+    let scrimGeneration = 0;
+    const removeScrim = (key) => {
+        if (key && !room.isDestroyed()) void room.removeInsertedCSS(key).catch(() => {});
+    };
+    const dimRoom = async () => {
+        if (closed || room.isDestroyed()) return;
+        const generation = ++scrimGeneration;
+        try {
+            const key = await room.insertCSS(ABOUT_SCRIM_CSS);
+            if (closed || generation !== scrimGeneration) removeScrim(key);
+            else {
+                removeScrim(scrimKey);
+                scrimKey = key;
+            }
+        } catch { /* Navigation in progress. The next document gets its own scrim. */ }
+    };
     const resize = () => {
         const [width, height] = parent.getContentSize();
         const top = parent.isFullScreen() ? 0 : 40;
@@ -21,7 +40,7 @@ function createRoomPanel(parent, preload, hidden, floating = false) {
             return;
         }
         const w = Math.min(740, Math.max(1, width - 16));
-        const h = Math.min(720, Math.max(1, available - 16));
+        const h = Math.min(580, Math.max(1, available - 16));
         const x = Math.min(width - w, Math.max(0, position?.x ?? Math.round((width - w) / 2)));
         const y = Math.min(height - h, Math.max(top, position?.y ?? top + Math.round((available - h) / 2)));
         position = { x, y };
@@ -42,6 +61,10 @@ function createRoomPanel(parent, preload, hidden, floating = false) {
         panel.emit('close');
         parent.off('resize', resize);
         parent.off('closed', close);
+        if (dimBackground) {
+            room.off('did-finish-load', dimRoom);
+            removeScrim(scrimKey);
+        }
         if (!parent.isDestroyed()) {
             parent.contentView.removeChildView(view);
             const previous = parent.contentView.children.at(-1)?.webContents || parent.webContents;
@@ -56,6 +79,11 @@ function createRoomPanel(parent, preload, hidden, floating = false) {
         parent.show();
         parent.contentView.children.at(-1)?.webContents?.focus();
     };
+    // Dim the room in its own renderer; the About panel is a separate view above it.
+    if (dimBackground) {
+        room.on('did-finish-load', dimRoom);
+        void dimRoom();
+    }
     parent.contentView.addChildView(view);
     resize();
     parent.once('closed', close);

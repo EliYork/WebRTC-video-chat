@@ -257,6 +257,12 @@ test('failed watch retries back off and stop after the retry limit', async () =>
     assert.equal(timers.size, 0);
     events.get('piik:shares')([share]);
     assert.equal(requests.filter(input => input.action === 'watch').length, 4);
+    assert.equal(runtime.retryWatch('absent'), false);
+    assert.equal(runtime.retryWatch('another'), true);
+    assert.equal(requests.filter(input => input.action === 'watch').length, 5);
+    delayed.get('watch')(null, { ok: true, sessionId: 'manual-retry' });
+    await flush();
+    assert.equal(runtime.snapshot().viewing, 1);
     runtime.leave();
 });
 

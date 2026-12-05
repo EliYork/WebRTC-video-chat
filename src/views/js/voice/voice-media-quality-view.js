@@ -52,7 +52,9 @@
             dialog.append(title, status, label, choices, hint, close);
             tile.append(dialog);
             const actions = tile.querySelector('.tile-header-actions');
-            if (actions) actions.before(button);
+            const picture = tile.querySelector('.share-picture-controls');
+            if (picture) picture.append(button);
+            else if (actions) actions.before(button);
             else quality.parentElement.append(button);
             state = { button, dialog, status, auto, p2p, sfu, first, control };
             routeControls.set(tile, state);

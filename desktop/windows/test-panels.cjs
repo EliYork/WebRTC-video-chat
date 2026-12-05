@@ -131,6 +131,10 @@ app.whenReady()
             webPreferences: { sandbox: true },
         });
         parent.webContents.setAudioMuted(true);
+        await parent.loadURL('data:text/html,<body style="margin:0;background:white">');
+        const roomDimmed = () => parent.webContents.executeJavaScript(
+            'getComputedStyle(document.documentElement, "::after").backgroundColor'
+        );
         const openedLinks = [];
         let creditOpened;
         const creditClick = new Promise(resolve => { creditOpened = resolve; });
@@ -173,6 +177,7 @@ app.whenReady()
             assert.equal(BrowserWindow.getAllWindows().length, 1);
             assert.ok(parent.contentView.children.some(view => view.webContents === win.webContents));
             const view = parent.contentView.children.find(child => child.webContents === win.webContents);
+            assert.equal(await roomDimmed(), 'rgba(33, 26, 40, 0.42)');
             const before = view.getBounds();
             assert.ok(before.width < parent.getContentSize()[0] && before.x > 0);
             await win.webContents.executeJavaScript(`(async () => {
@@ -184,6 +189,7 @@ app.whenReady()
             parent.setContentSize(460, 410);
             await new Promise(resolve => setTimeout(resolve, 100));
             const small = view.getBounds();
+            assert.equal(await roomDimmed(), 'rgba(33, 26, 40, 0.42)');
             assert.ok(small.x >= 0 && small.y >= 40 && small.x + small.width <= 460 && small.y + small.height <= 410);
             parent.setContentSize(560, 790);
             await new Promise(resolve => setTimeout(resolve, 100));
@@ -204,7 +210,7 @@ app.whenReady()
                 await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
                     width: bounds.width, height: bounds.height, deviceScaleFactor: 1, mobile: false,
                 });
-                await until(win, `innerHeight === ${Math.min(720, height - 56)}`);
+                await until(win, `innerHeight === ${Math.min(580, height - 56)}`);
                 assert.equal(await win.webContents.executeJavaScript(`(() => {
                     const page = document.querySelector('#about');
                     const credit = document.querySelector('#project-credits');

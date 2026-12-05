@@ -17,13 +17,11 @@ function render(state) {
     if (state.kind === 'close-choice') {
         $('#window-title').textContent = '关闭窗口';
         document.title = '关闭窗口';
-        $('#choose-tray').disabled = !state.trayAvailable;
+        $('#close-choice-tray').disabled = !state.trayAvailable;
         if (!state.trayAvailable) {
-            $('#choose-quit').checked = true;
             $('#tray-description').textContent =
                 '托盘暂不可用，请取消或退出客户端。';
         }
-        updateCloseButton();
         $('#close-choice-cancel').focus();
         return;
     }
@@ -242,6 +240,11 @@ async function action(value, payload) {
     }
 }
 $('#close').addEventListener('click', () => void action('close'));
+document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    void action('close');
+});
 const journal = $('#journal');
 $('#open-journal').addEventListener('click', () => journal.showModal());
 $('#back-from-journal').addEventListener('click', () => journal.close());
@@ -259,22 +262,15 @@ $('#primary').addEventListener(
 $('#secondary').addEventListener('click', () => void action('cancel'));
 $('#accept').addEventListener('click', () => void action('accept'));
 $('#cancel').addEventListener('click', () => void action('cancel'));
-function updateCloseButton() {
-    $('#close-choice-accept').textContent = $('#choose-tray').checked
-        ? '最小化到托盘'
-        : '退出客户端';
-}
-for (const radio of document.querySelectorAll('[name="close-action"]'))
-    radio.addEventListener('change', updateCloseButton);
 $('#close-choice-cancel').addEventListener('click', () => void action('close'));
-$('#close-choice-accept').addEventListener(
-    'click',
-    () =>
+for (const choice of ['tray', 'quit']) {
+    $(`#close-choice-${choice}`).addEventListener('click', () =>
         void action('choose-close', {
-            action: $('#choose-tray').checked ? 'tray' : 'quit',
+            action: choice,
             remember: $('#remember-close').checked,
         })
-);
+    );
+}
 $('#close-behavior').addEventListener('change', async () => {
     const select = $('#close-behavior');
     select.disabled = true;

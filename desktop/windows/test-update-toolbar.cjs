@@ -95,7 +95,7 @@ app.whenReady().then(async () => {
 
     win = new BrowserWindow({
         show: false, width: 1280, height: 720, titleBarStyle: 'hidden',
-        titleBarOverlay: { color: '#f4ebf0', symbolColor: '#49333f', height: 40 },
+        titleBarOverlay: false,
         webPreferences: {
             preload: join(__dirname, 'preload.cjs'),
             sandbox: true, contextIsolation: true, backgroundThrottling: false,

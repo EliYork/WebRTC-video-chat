@@ -22,13 +22,9 @@
                 aria-labelledby="update-title"
                 data-status="idle"
             >
-                <h1>当前版本</h1>
+                <h1>晓语音 <span id="client-version" aria-label="客户端版本"></span></h1>
             <section id="version-details" class="details" aria-label="版本与连接">
                 <dl>
-                    <div>
-                        <dt>客户端版本</dt>
-                        <dd id="client-version"></dd>
-                    </div>
                     <div>
                         <dt>网页版本</dt>
                         <dd id="web-version"></dd>
@@ -102,10 +98,9 @@
                 id="window-preferences"
                 class="window-preferences"
                 hidden
-                aria-labelledby="window-preferences-title"
+                aria-label="窗口与托盘"
             >
-                <h2 id="window-preferences-title">窗口与托盘</h2>
-                <label for="close-behavior">点击窗口 × 时</label>
+                <label for="close-behavior">关闭主窗口时</label>
                 <select id="close-behavior">
                     <option value="ask">每次询问</option>
                     <option value="tray">最小化到托盘</option>
@@ -146,33 +141,10 @@
             <p class="choice-description">
                 选择继续在后台运行，或结束通话并退出。
             </p>
-            <label class="close-option">
-                <input
-                    type="radio"
-                    name="close-action"
-                    value="tray"
-                    id="choose-tray"
-                    checked
-                />
-                <span
-                    ><strong>最小化到托盘</strong
-                    ><small id="tray-description"
-                        >隐藏窗口，语音和共享继续。点击托盘图标可重新打开。</small
-                    ></span
-                >
-            </label>
-            <label class="close-option">
-                <input
-                    type="radio"
-                    name="close-action"
-                    value="quit"
-                    id="choose-quit"
-                />
-                <span
-                    ><strong>退出客户端</strong
-                    ><small>结束当前语音和共享，并关闭原生组件。</small></span
-                >
-            </label>
+            <ul class="close-options">
+                <li id="tray-description">最小化到托盘：隐藏窗口，语音和共享继续。</li>
+                <li>退出客户端：结束语音和共享，并关闭客户端。</li>
+            </ul>
             <label class="remember-choice"
                 ><input
                     type="checkbox"
@@ -184,9 +156,8 @@
             </p>
             <div class="confirm-actions">
                 <button id="close-choice-cancel" class="secondary">取消</button>
-                <button id="close-choice-accept" class="primary">
-                    最小化到托盘
-                </button>
+                <button id="close-choice-tray" class="secondary">最小化到托盘</button>
+                <button id="close-choice-quit" class="primary">退出客户端</button>
             </div>
         </main>
         <main id="confirm" hidden>

@@ -142,6 +142,7 @@ class FakeDocument extends FakeEventTarget {
     }
 
     createElement = (tagName) => new FakeElement(this, tagName);
+    createElementNS = (_namespace, tagName) => this.createElement(tagName);
 
     exitFullscreen = async () => {
         this.exitCount += 1;
@@ -462,6 +463,21 @@ test('switching to web fullscreen cancels a pending native entry and keeps the w
     assert.equal(f.api.isTileLayoutWriteBlocked(f.tile), true);
     assert.equal(web.getAttribute('aria-pressed'), 'true');
     f.api.destroy();
+});
+
+test('window and system fullscreen use four-corner and diagonal two-corner glyphs respectively', async () => {
+    const { api, headerActions, tile, document } = createFixture();
+    api.bindFullscreenChange();
+    const native = api.attachTileButton({ tile, actions: headerActions });
+    const web = tile.querySelector('.web-fullscreen-btn');
+    assert.equal(native.querySelector('path').getAttribute('d'), 'M15 3h6v6 M3 15v6h6');
+    assert.equal(web.querySelector('path').getAttribute('d'), 'M15 3h6v6 M3 15v6h6 M9 3H3v6 M21 15v6h-6');
+    await web.dispatchEvent(event('click', web));
+    assert.equal(web.querySelector('path').getAttribute('d').split('M').length - 1, 4);
+    await document.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    await native.dispatchEvent(event('click', native));
+    assert.equal(native.querySelector('path').getAttribute('d'), 'M15 3v6h6 M3 15h6v6');
+    api.destroy();
 });
 
 test('web fullscreen stays inside page, blocks layout writes and restores on Escape', async () => {

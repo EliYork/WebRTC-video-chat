@@ -32,6 +32,8 @@ const createElement = (tagName = 'div') => {
         style: {},
         tagName: tagName.toUpperCase(),
         textContent: '',
+        attrs: new Map(),
+        setAttribute(name, value) { this.attrs.set(name, value); },
         append(...nodes) {
             this.childNodes.push(...nodes);
         },
@@ -107,7 +109,7 @@ const statuses = [
         key: 'no-mic',
         label: '未开麦',
     },
-    { icon: 'far fa-newspaper', key: 'screen', label: '共享中' },
+    { icon: 'fas fa-desktop', key: 'screen', label: '共享中' },
 ];
 
 test('screen-share permanent states stay in the header and leave no footer or video overlay', () => {
@@ -128,19 +130,13 @@ test('screen-share permanent states stay in the header and leave no footer or vi
         fixture.badges.childNodes[0].classList.contains('tile-header-status'),
         true
     );
-    assert.equal(
-        fixture.badges.childNodes[0].childNodes[1].textContent,
-        '未开麦'
-    );
-    assert.equal(
-        fixture.badges.childNodes[1].childNodes[1].textContent,
-        '共享中'
-    );
+    assert.deepEqual(fixture.badges.childNodes.map((badge) => badge.childNodes.length), [1, 1]);
+    assert.deepEqual(fixture.badges.childNodes.map((badge) => badge.attrs.get('aria-label')), ['未开麦', '共享中']);
     assert.equal(fixture.footer.textContent, '');
     assert.equal(fixture.footer.classList.contains('is-hidden'), true);
 });
 
-test('camera participant keeps its existing overlay, compact header badges, and footer', () => {
+test('camera participant keeps status icons in the header without duplicate text or overlay', () => {
     const fixture = createFixture();
 
     tileStatusUI.renderTileStatus(fixture.tile, {
@@ -151,16 +147,12 @@ test('camera participant keeps its existing overlay, compact header badges, and 
         titleText: 'B',
     });
 
-    assert.equal(fixture.overlay.childNodes.length, 2);
-    assert.equal(
-        fixture.overlay.childNodes[0].classList.contains('tile-status-badge'),
-        true
-    );
+    assert.equal(fixture.overlay.childNodes.length, 0);
     assert.equal(fixture.badges.childNodes.length, 2);
     assert.equal(
-        fixture.badges.childNodes[0].classList.contains('tile-badge'),
+        fixture.badges.childNodes[0].classList.contains('tile-header-status'),
         true
     );
-    assert.equal(fixture.footer.textContent, '未开麦');
-    assert.equal(fixture.footer.classList.contains('is-hidden'), false);
+    assert.equal(fixture.footer.textContent, '');
+    assert.equal(fixture.footer.classList.contains('is-hidden'), true);
 });

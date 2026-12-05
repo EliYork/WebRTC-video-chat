@@ -85,7 +85,7 @@ test('optimized startup is discarded after a source edit or output corruption', 
     assert.equal(Array.from(window.events).join(','), 'edited,second');
 });
 
-test('rendered room embeds CSP protected recovery before downloads and loads only the active media SDK', async () => {
+test('rendered room embeds CSP protected recovery and defers Piik until joining voice', async () => {
     const template = fileURLToPath(new URL('../src/views/room/index.ejs', import.meta.url));
     const roomAssets = createRoomAssets(fileURLToPath(new URL('../src/views/', import.meta.url)));
     const roomAssetVersions = getRoomAssetVersions({ ...roomAssets, piikClient: Buffer.from('Piik fixture') });
@@ -96,7 +96,8 @@ test('rendered room embeds CSP protected recovery before downloads and loads onl
         assert.match(html, /<script nonce="test-nonce">\(function exposeRoomBoot/);
         assert.doesNotMatch(html, /src="\/js\/shared\/room-boot\.js/);
         assert.ok(html.indexOf('exposeRoomBoot') < html.indexOf('src="/socket.io/socket.io.js"'));
-        assert.equal(html.includes(`src="/vendor/piik-client.js?v=${roomAssetVersions.piikClient}"`), piikEnabled);
+        assert.doesNotMatch(html, /src="\/vendor\/piik-client\.js/);
+        assert.equal(html.includes(`name="voice-screen-sdk" content="/vendor/piik-client.js?v=${roomAssetVersions.piikClient}"`), piikEnabled);
         assert.equal(html.includes('src="/vendor/screen-sfu-client.js"'), !piikEnabled);
         assert.ok(html.includes(`href="/style.css?v=${roomAssetVersions.stylesheet}"`));
         assert.ok(html.indexOf('const roomBootstrap') < html.indexOf(' data-room-startup-style data-room-startup='));

@@ -128,63 +128,57 @@ test('log dialog copies the selected call and asks before clearing history', () 
     dialog.close();
 });
 
-test('video-only menu supports touch entry, keyboard navigation, dismissal, focus restore and reused remote volume', () => {
+test('video actions live in the picture, with a direct stats button and a removable touch listener', () => {
     const f = fixture();
-    f.window.innerWidth = 800; f.window.innerHeight = 600;
     vm.runInNewContext(read('voice-player-menu'), { window: f.window });
     const video = f.document.createElement('video'); f.body.append(video);
     const header = f.document.createElement('div'); header.className = 'tile-header-actions'; f.tile.append(header);
-    let visible = false, events = 0, volume = 0, opens = 0, contextVolumes = 0;
+    const fullscreen = f.document.createElement('button'); fullscreen.className = 'fullscreen-btn';
+    const web = f.document.createElement('button'); web.className = 'web-fullscreen-btn';
+    header.append(fullscreen, web);
+    let visible = false, volume = 0;
+    let volumeState = { hasAudio: true, volume: 1, generation: 9 };
     f.window.VoiceShareDiagnostics = { isVisible: () => visible, toggle: () => { visible = !visible; } };
-    f.window.VoicePlayerMenu.configure({ onShareVolume: () => contextVolumes++, beforeOpen: () => opens++, showEvents: (tile) => { assert.equal(tile, f.tile); events++; }, onVolume: (event, tile) => { assert.equal(tile, f.tile); assert.ok(event.clientX >= 0); volume++; } });
+    f.window.VoicePlayerMenu.configure({
+        shareVolume: () => volumeState,
+        setShareVolume: (tile, percentage, generation) => { assert.equal(tile, f.tile); assert.equal(generation, 9); volume = percentage; },
+    });
     const source = { tile: f.tile, video, isScreenSharing: true };
     f.window.VoicePlayerMenu.sync(source); f.window.VoicePlayerMenu.sync(source);
     assert.equal(header.children.length, 1);
-    assert.equal(f.tile.listeners.has('contextmenu'), false);
-    assert.equal(f.document.listeners.has('contextmenu'), false);
-    const context = { type: 'contextmenu', clientX: 390, clientY: 290 };
-    video.dispatchEvent(context);
-    assert.ok(context.defaultPrevented && context.stopped);
-    assert.equal(contextVolumes, 1);
-    assert.equal(f.tile.querySelector('.voice-player-menu'), undefined);
-    const more = header.children[0]; more.click();
-    let menu = f.tile.querySelector('.voice-player-menu');
-    assert.equal(menu.children.length, 3); assert.equal(f.document.activeElement, menu.children[0]);
-    menu.dispatchEvent({ type: 'keydown', key: 'End' }); assert.equal(f.document.activeElement, menu.children[2]);
-    menu.dispatchEvent({ type: 'keydown', key: 'ArrowDown' }); assert.equal(f.document.activeElement, menu.children[0]);
-    menu.dispatchEvent({ type: 'keydown', key: 'Enter' }); assert.equal(visible, true); assert.equal(f.document.activeElement, more);
-    more.click();
-    menu = f.tile.querySelector('.voice-player-menu'); assert.match(menu.children[0].textContent, /隐藏/);
-    menu.children[1].click(); assert.equal(events, 1);
-    more.click(); menu = f.tile.querySelector('.voice-player-menu'); menu.children[2].click(); assert.equal(volume, 1);
-    video.dispatchEvent({ type: 'keydown', key: 'F10', shiftKey: true });
-    assert.equal(contextVolumes, 2);
-    assert.equal(f.tile.querySelector('.voice-player-menu'), undefined);
-    more.dispatchEvent({ type: 'keydown', key: 'ArrowDown' });
+    const stats = header.children[0]; assert.equal(stats.textContent, '视频统计');
+    stats.click(); assert.equal(stats.getAttribute('aria-pressed'), 'true');
+    stats.click(); assert.equal(stats.getAttribute('aria-pressed'), 'false');
+    const toolbar = f.body.querySelector('.share-picture-controls');
+    assert.equal(fullscreen.parentElement, toolbar);
+    assert.equal(web.parentElement, toolbar);
+    video.dispatchEvent({ type: 'pointerup', pointerType: 'touch' });
+    assert.equal(toolbar.dataset.touchOpen, 'true');
+    video.dispatchEvent({ type: 'pointerup', pointerType: 'touch' });
+    assert.equal(toolbar.dataset.touchOpen, 'false');
+    const slider = toolbar.querySelector('input');
+    toolbar.querySelector('.player-share-volume').children[0].click();
+    slider.value = '65'; slider.dispatchEvent({ type: 'input' }); assert.equal(volume, 65);
     f.document.dispatchEvent({ type: 'pointerdown', target: f.document.body });
-    assert.equal(f.tile.querySelector('.voice-player-menu'), undefined);
-    assert.equal(more.getAttribute('aria-expanded'), 'false'); assert.equal(opens, 6);
-    f.window.VoicePlayerMenu.remove(f.tile); assert.equal(header.children.length, 0);
-    assert.equal(video.listeners.get('contextmenu').length, 0);
+    assert.equal(toolbar.querySelector('.player-share-volume-panel').hidden, true);
+    const volumeButton = toolbar.querySelector('.player-share-volume').children[0];
+    const volumeMessage = toolbar.querySelector('.share-volume-unavailable');
+    volumeState = { ...volumeState, canAdjust: false };
+    volumeButton.click();
+    assert.match(volumeMessage.textContent, /声音正在共享/);
+    assert.equal(slider.hidden, true);
+    volumeButton.click();
+    volumeState = { ...volumeState, hasAudio: false };
+    volumeButton.click();
+    assert.equal(volumeMessage.textContent, '未共享声音');
+    f.window.VoicePlayerMenu.remove(f.tile);
+    assert.equal(fullscreen.parentElement, header);
+    assert.equal(web.parentElement, header);
+    assert.equal(f.body.querySelector('.share-picture-controls'), undefined);
+    assert.equal(video.listeners.get('pointerup').length, 0);
 });
 
-test('menu clamps to tile/viewport bounds, replaces video listeners and omits local volume', () => {
-    const f = fixture(); f.window.innerWidth = 800; f.window.innerHeight = 600;
-    vm.runInNewContext(read('voice-player-menu'), { window: f.window });
-    const api = f.window.VoicePlayerMenu;
-    const point = api.position({ left: 100, top: 50, right: 700, bottom: 500 }, { width: 190, height: 135 }, 699, 499, 800, 600);
-    assert.equal(point.left, 402); assert.equal(point.top, 307);
-    const video = f.document.createElement('video'); const nextVideo = f.document.createElement('video');
-    f.body.append(video, nextVideo);
-    api.sync({ tile: f.tile, video, isScreenSharing: true, isLocal: true });
-    api.sync({ tile: f.tile, video: nextVideo, isScreenSharing: true, isLocal: true });
-    assert.equal(video.listeners.get('contextmenu').length, 0);
-    nextVideo.dispatchEvent({ type: 'contextmenu', clientX: 20, clientY: 20 });
-    assert.equal(f.tile.querySelector('.voice-player-menu'), undefined);
-    api.remove(f.tile);
-});
-
-test('collector, overlay and menu share one cache and enabling statistics never starts its own stats loop', async () => {
+test('collector, overlay and direct toggle share one cache and enabling statistics never starts its own stats loop', async () => {
     const f = fixture(); f.window.innerWidth = 800; f.window.innerHeight = 600;
     f.window.CustomEvent = class { constructor(type, { detail }) { this.type = type; this.detail = detail; } };
     for (const name of ['voice-player-menu', 'voice-share-diagnostics']) vm.runInNewContext(read(name), { window: f.window });
@@ -199,14 +193,13 @@ test('collector, overlay and menu share one cache and enabling statistics never 
     const input = { tile: f.tile, video, pc, isScreenSharing: true, stream: { getVideoTracks: () => [track] } };
     await api.sync(input, { force: true }); assert.equal(calls, 1);
     assert.equal(f.body.querySelector('.voice-share-stats').hidden, true);
-    f.tile.querySelector('.voice-player-more').click();
-    f.tile.querySelector('.voice-player-menu').children[0].click();
+    f.tile.querySelector('.voice-player-stats').click();
     assert.equal(calls, 1, 'opening the overlay reads only the cache');
     await api.sync(input);
     assert.equal(calls, 2); assert.match(allText(f.body), /完整接收 FPS 45/); assert.match(allText(f.body), /解码 FPS 24/);
     assert.match(allText(f.body), /播放提交 FPS 不支持/); assert.doesNotMatch(allText(f.body), /private-track/);
     api.remove(f.tile);
-    assert.equal(f.tile.querySelector('.voice-player-more'), undefined);
+    assert.equal(f.tile.querySelector('.voice-player-stats'), undefined);
     assert.equal(f.body.querySelector('.voice-share-stats'), undefined);
 });
 

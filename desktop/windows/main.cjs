@@ -20,7 +20,7 @@ const { createAbout } = require('./about.cjs');
 const { createRoomPanel } = require('./room-panel.cjs');
 const { createPanels } = require('./panels.cjs');
 const { createWindowPreferences, visibleBounds } = require('./window-preferences.cjs');
-const { createWindowLifecycle } = require('./window-lifecycle.cjs');
+const { createWindowLifecycle, bindWindowControls } = require('./window-lifecycle.cjs');
 const { createWindowStartup } = require('./window-startup.cjs');
 const { openRoom } = require('./startup-recovery.cjs');
 const { createNativeRuntime } = require('./native-runtime.cjs');
@@ -343,7 +343,7 @@ else {
                 icon: join(__dirname, 'assets/app.png'),
                 title: app.getName(),
                 titleBarStyle: 'hidden',
-                titleBarOverlay: { color: '#f4ebf0', symbolColor: '#49333f', height: 40 },
+                titleBarOverlay: false,
                 autoHideMenuBar: true,
                 ...bounds,
                 minWidth: Math.min(800, bounds.width),
@@ -409,6 +409,7 @@ else {
             const allowedFrame = (event) =>
                 owned(event.sender, event.senderFrame?.url) &&
                 event.senderFrame === mainWindow.webContents.mainFrame;
+            bindWindowControls({ ipcMain, window: mainWindow, allow: allowedFrame });
             ipcMain.handle('voice:refresh', (event) => {
                 if (!allowedFrame(event)) throw Error('Refresh denied');
                 return refreshPage();
@@ -436,6 +437,11 @@ else {
                         status, version, busy, percent: progress?.percent, error,
                     });
             };
+            if (preview && process.argv.includes('--preview-about')) {
+                mainWindow.webContents.once('did-finish-load', () => {
+                    void showAbout().catch(error => log(`about-error ${error.message}`));
+                });
+            }
             mainWindow.webContents.on('did-finish-load', () => {
                 if (!trusted(mainWindow.webContents.getURL())) return;
                 if (pendingNotice) mainWindow.webContents.send('voice:notice', pendingNotice);
@@ -623,8 +629,10 @@ else {
                     const chromeGeometry = () => mainWindow.webContents.executeJavaScript(`(() => {
                         const r = document.querySelector('.desktop-refresh').getBoundingClientRect();
                         const h = document.querySelector('.workspace-topbar').getBoundingClientRect();
-                        const a = navigator.windowControlsOverlay.getTitlebarAreaRect();
-                        return { overlay: navigator.windowControlsOverlay.visible, area: {x:a.x,y:a.y,width:a.width,height:a.height},
+                        const controls = document.querySelector('.desktop-window-controls');
+                        const area = controls.getBoundingClientRect();
+                        return { overlay: Boolean(navigator.windowControlsOverlay?.visible), width: innerWidth,
+                            controls: {left: area.left, right: area.right, count: controls.querySelectorAll('button').length},
                             refresh: {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right},
                             header: {x:h.x,y:h.y,width:h.width,height:h.height},
                             drag: getComputedStyle(document.querySelector('.workspace-topbar')).webkitAppRegion,
@@ -639,8 +647,9 @@ else {
                         await new Promise(done => setTimeout(done, 150));
                         // eslint-disable-next-line no-await-in-loop -- Measure each size/zoom.
                         const geometry = await chromeGeometry();
-                        if (!geometry.overlay || geometry.header.x !== 0 || geometry.header.y !== 0 ||
-                            Math.abs(geometry.refresh.right - geometry.area.width) > 2 ||
+                        if (geometry.overlay || geometry.header.x !== 0 || geometry.header.y !== 0 ||
+                            geometry.controls.count !== 3 || Math.abs(geometry.controls.right - geometry.width) > 2 ||
+                            Math.abs(geometry.refresh.right - geometry.controls.left) > 2 ||
                             geometry.drag !== 'drag' || geometry.noDrag !== 'no-drag' ||
                             geometry.titleCount.join() !== app.getName()) throw Error(JSON.stringify(geometry));
                         result.chromeCases.push({ size, geometry });

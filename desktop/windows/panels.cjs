@@ -102,7 +102,8 @@ function createPanels({
         if (entry.updates) await entry.updates[action]();
     });
     function create(state) {
-        const win = createRoomPanel(window(), 'panel-preload.cjs', hidden, state.kind === 'about');
+        const isAbout = state.kind === 'about';
+        const win = createRoomPanel(window(), 'panel-preload.cjs', hidden, isAbout, isAbout);
         win.webContents.setAudioMuted(true);
         const id = win.webContents.id;
         const entry = {

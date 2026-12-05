@@ -131,7 +131,8 @@ export function preparePiikShareOverlay(source, out, Replace) {
     ]]);
     patch('internal/app/mediaedge/groups.go', [
         ['original bool\n}', 'original bool\n\toriginalBudget int64\n}'],
-        ['demands = append(demands, outputDemand{consumer: edge.transport, active: active, lower: lower,', 'var originalBudget int64\n\t\tif active && !edge.local && observed && state.Target == 1 {\n\t\t\toriginalBudget = state.VideoBudget\n\t\t}\n\t\tdemands = append(demands, outputDemand{consumer: edge.transport, active: active, lower: lower, originalBudget: originalBudget,'],
+        ['budget:   uint32(max(1000, min(state.VideoBudget, int64(ceiling))))})', 'budget:   uint32(max(1000, min(directNativeBudget, int64(ceiling))))})'],
+        ['demands = append(demands, outputDemand{consumer: edge.transport, active: active, lower: lower,', 'var originalBudget int64\n\t\tif active && !edge.local && observed && state.Target == 1 {\n\t\t\toriginalBudget = state.VideoBudget\n\t\t}\n\t\tdirectNativeBudget := state.VideoBudget\n\t\tif lower { directNativeBudget = forwarding.NativeDirectRecoveryBudget(directNativeBudget) }\n\t\tdemands = append(demands, outputDemand{consumer: edge.transport, active: active, lower: lower, originalBudget: originalBudget,'],
         ['\treturn plan, nil\n}', '\tapplyAdaptiveNativeBitrate(plan.Bitrates, demands, hasLowerDemand)\n\tsource.refreshStartupReference(&plan)\n\treturn plan, nil\n}'],
         ['media.SetLowestLayerRateControlled(true)', 'media.SetLowestLayerRateControlled(true)\n\tmedia.SetAdaptiveOriginalStartupBudget(adaptiveOriginalStartupBudget(source.outputBitrates[1]))'],
     ]);
@@ -241,10 +242,11 @@ func (source *Source) RateControlled(layer int32) bool {
     ]);
     patch('internal/media/forwarding/recovery_test.go', [
         ['"github.com/livekit/livekit-server/pkg/sfu"', '"github.com/livekit/livekit-server/pkg/sfu"\n\t"github.com/livekit/livekit-server/pkg/sfu/ccutils"'],
-        ['"encoded-frame-bursts", "raw-forwarding"', '"encoded-frame-bursts", "raw-forwarding", "adaptive-native-ceiling", "adaptive-native-high-rtt", "adaptive-native-deep-drop"'],
+        ['"encoded-frame-bursts", "raw-forwarding"', '"encoded-frame-bursts", "raw-forwarding", "adaptive-native-ceiling", "adaptive-native-high-rtt", "adaptive-native-deep-drop", "adaptive-native-encoder-overrun"'],
         ['raw := scenario == "raw-forwarding"', `raw := scenario == "raw-forwarding"
 \thighRTT := scenario == "adaptive-native-high-rtt"
-\tdeepDrop := scenario == "adaptive-native-deep-drop"
+\tencoderOverrun := scenario == "adaptive-native-encoder-overrun"
+\tdeepDrop := scenario == "adaptive-native-deep-drop" || encoderOverrun
 \tadaptive := scenario == "adaptive-native-ceiling" || highRTT || deepDrop`],
         ['\tif bursts {\n\t\t// Average', `\tif adaptive {
 \t\tduration, recoveredAt = 36*time.Second, 29*time.Second
@@ -276,6 +278,16 @@ func (source *Source) RateControlled(layer int32) bool {
 \tif adaptive {
 \t\tsource.SetAdaptiveOriginalStartupBudget(uint32(highBitrate))
 \t}`],
+        ['data := make([]byte, max(len(sfu.VP8KeyFrame8x8), int(source.CodecBudget(layer, bitrate)/8/30)))', `codecTarget := source.CodecBudget(layer, bitrate)
+			if encoderOverrun && layer == 0 && state.VideoBudget < 2_000_000 {
+				if os.Getenv("PIIK_RECOVERY_WITHOUT_HEADROOM") == "" {
+					codecTarget = source.CodecBudget(layer, min(int64(lowBitrate), NativeDirectRecoveryBudget(state.VideoBudget)))
+				}
+				// Model a busy native encoder overshooting at low rates while
+				// preserving the real RTP/TWCC loop.
+				codecTarget = codecTarget * 135 / 100
+			}
+			data := make([]byte, max(len(sfu.VP8KeyFrame8x8), int(codecTarget/8/30)))`],
         ['for layer, bitrate := range []int64{lowest, int64(highBitrate)} {', `original := int64(highBitrate)
 \t\tif adaptive {
 \t\t\toriginal = max(1000, state.VideoBudget * 85 / 100)
@@ -291,7 +303,39 @@ func (source *Source) RateControlled(layer int32) bool {
 \t\t\t}
 \t\t\tt.Logf(`],
     ]);
+    patch('internal/media/forwarding/encoded_source_test.go', [
+        ['func TestCodecBudgetUsesActualSourceFraming', `func TestNativeDirectRecoveryBudgetReservesOnlyLowRateHeadroom(t *testing.T) {
+	low := int64(547_825)
+	if budget := NativeDirectRecoveryBudget(low); budget <= 0 || budget*135/100 > low {
+		t.Fatalf("recovery leaves insufficient room for a busy native encoder: %d", budget)
+	}
+	for _, budget := range []int64{0, 2_000_000, 13_000_000} {
+		if got := NativeDirectRecoveryBudget(budget); got != budget {
+			t.Fatalf("unexpected normal-rate change: %d -> %d", budget, got)
+		}
+	}
+	if budget := NativeDirectRecoveryBudget(1_950_000); budget < 1_900_000 || budget >= 1_950_000 {
+		t.Fatalf("headroom did not taper smoothly: %d", budget)
+	}
+}
+
+func TestCodecBudgetUsesActualSourceFraming`],
+    ]);
     patch('internal/media/forwarding/encoded_source.go', [
         ['payloader = &codecs.VP8Payloader{EnablePictureID: true}\n\t\t}', 'payloader = &codecs.VP8Payloader{EnablePictureID: true}\n\t\t} else if options.Codec.MimeType == webrtc.MimeTypeAV1 {\n\t\t\tpayloader = &codecs.AV1Payloader{}\n\t\t}'],
+        ['// CodecBudget converts', `// NativeDirectRecoveryBudget leaves headroom for the real-time Windows
+// encoder when the direct child has fallen to its low rendition. The
+// transport still owns the bandwidth estimate and must prove any increase
+// through its usual congestion and probing gates.
+func NativeDirectRecoveryBudget(budget int64) int64 {
+	if budget <= 0 || budget >= 2_000_000 {
+		return budget
+	}
+	// Keep up to 30% free below 1 Mbps, tapering to zero at 2 Mbps.
+	reservePermille := min(300, (2_000_000-budget)*300/1_000_000)
+	return budget - budget*reservePermille/1000
+}
+
+// CodecBudget converts`],
     ]);
 }

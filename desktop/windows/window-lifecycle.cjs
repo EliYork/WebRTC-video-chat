@@ -121,4 +121,27 @@ function createWindowLifecycle({
         },
     };
 }
-module.exports = { createWindowLifecycle };
+function bindWindowControls({ ipcMain, window: win, allow }) {
+    const snapshot = () => ({ maximized: win.isMaximized() });
+    const onStateChanged = () => {
+        if (!win.isDestroyed() && !win.webContents.isDestroyed())
+            win.webContents.send('voice:window-state', snapshot());
+    };
+    const stateEvents = ['maximize', 'unmaximize', 'restore'];
+    for (const event of stateEvents) win.on(event, onStateChanged);
+    ipcMain.handle('voice:window-control', (event, action) => {
+        if (win.isDestroyed() || !allow(event)) throw Error('Window control denied');
+        if (action === 'state') return snapshot();
+        if (action === 'minimize') win.minimize();
+        else if (action === 'toggle-maximize') {
+            if (win.isMaximized()) win.unmaximize();
+            else win.maximize();
+        } else if (action === 'close') win.close();
+        else throw Error('Unknown window control');
+    });
+    win.once('closed', () => {
+        ipcMain.removeHandler('voice:window-control');
+        for (const event of stateEvents) win.removeListener(event, onStateChanged);
+    });
+}
+module.exports = { createWindowLifecycle, bindWindowControls };

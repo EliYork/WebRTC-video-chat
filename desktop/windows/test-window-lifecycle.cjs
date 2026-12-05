@@ -115,7 +115,7 @@ app.whenReady()
         assert.equal(choice.webContents.isAudioMuted(), true);
         assert.equal(
             await choice.webContents.executeJavaScript(
-                `document.activeElement.id==='close-choice-cancel'&&document.querySelector('#choose-tray').checked`
+                `document.activeElement.id==='close-choice-cancel'&&!document.querySelector('#close-choice-tray').disabled&&!document.querySelector('#close-choice-quit').disabled`
             ),
             true
         );
@@ -138,7 +138,7 @@ app.whenReady()
         );
         choice = prompt();
         await choice.webContents.executeJavaScript(
-            `document.querySelector('#remember-close').click();document.querySelector('#close-choice-accept').click()`
+            `document.querySelector('#remember-close').click();document.querySelector('#close-choice-tray').click()`
         );
         await until(() => preferences.snapshot().closeBehavior === 'tray');
         assert.equal(win.isDestroyed(), false);
@@ -202,7 +202,7 @@ app.whenReady()
             )
         );
         await prompt().webContents.executeJavaScript(
-            `document.querySelector('#choose-quit').click();document.querySelector('#close-choice-accept').click()`
+            `document.querySelector('#close-choice-quit').click()`
         );
         assert.deepEqual(await exitChoice, { action: 'quit', remember: false });
         // Close from a remembered preference bypasses prompt and delegates real cleanup to app.quit.

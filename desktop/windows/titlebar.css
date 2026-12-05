@@ -1,11 +1,10 @@
-/* One existing page header becomes the Windows title bar. Windows retains
-   resize, snap, system menu and caption buttons through titleBarOverlay. */
-html[data-desktop-chrome] { --workspace-bar-height: env(titlebar-area-height, 40px); }
+/* Keep caption buttons in the same composited layer as the room. */
+html[data-desktop-chrome] { --workspace-bar-height: 40px; }
 html[data-desktop-chrome] .workspace-topbar {
     position: fixed;
     inset: 0 auto auto 0;
-    width: env(titlebar-area-width, 100%);
-    height: env(titlebar-area-height, 40px);
+    width: 100%;
+    height: var(--workspace-bar-height);
     min-height: 0;
     padding: 0;
     display: flex;
@@ -30,7 +29,7 @@ html[data-desktop-chrome] .workspace-brand {
     flex: 1;
     font: 600 13px 'Segoe UI', 'Microsoft YaHei', sans-serif;
 }
-html[data-desktop-chrome] .workspace-brand strong { display: block; white-space: nowrap; }
+html[data-desktop-chrome] .workspace-brand strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-desktop-chrome] .workspace-mark { width: 24px; height: 24px; }
 html[data-desktop-chrome] .workspace-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; width: auto; }
 html[data-desktop-chrome] .workspace-topbar :is(button, a) { -webkit-app-region: no-drag; }
@@ -83,11 +82,36 @@ html[data-desktop-chrome] .workspace-topbar .desktop-refresh {
     font-size: 21px;
 }
 html[data-desktop-chrome] .workspace-topbar .desktop-refresh:hover { background: #e6d8e1; }
-html[data-desktop-chrome] #main.stage-layout { padding-top: env(titlebar-area-height, 40px); }
+html[data-desktop-chrome] .desktop-window-controls {
+    display: flex;
+    align-self: stretch;
+    flex: 0 0 auto;
+    margin-left: -8px;
+    -webkit-app-region: no-drag;
+}
+html[data-desktop-chrome] .desktop-window-controls > button {
+    display: grid;
+    place-items: center;
+    width: clamp(32px, 6vw, 46px);
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    color: inherit;
+}
+html[data-desktop-chrome] .desktop-window-controls > button:hover { background: #e6d8e1; }
+html[data-desktop-chrome] .desktop-window-controls > button:active { background: #dac9d5; }
+html[data-desktop-chrome] .desktop-window-controls > button[data-window-control='close']:hover { background: #b92342; color: #fff; }
+html[data-desktop-chrome] .desktop-window-controls > button:focus-visible { outline: 2px solid #8e425f; outline-offset: -3px; }
+html[data-desktop-chrome] .desktop-window-controls svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.35; }
+html[data-desktop-chrome] #main.stage-layout { padding-top: var(--workspace-bar-height); }
 html[data-desktop-chrome] .server-navigation { display: none; }
 /* Old production pages may still have a repeated sidebar brand. The title
    bar is owned by the installed client, so it also works before a web release. */
-html[data-desktop-chrome] body:not(:has(#main.stage-layout)) { padding-top: env(titlebar-area-height, 40px); }
+html[data-desktop-chrome] body:not(:has(#main.stage-layout)) { padding-top: var(--workspace-bar-height); }
 html[data-desktop-chrome] .desktop-notice {
     position: fixed; top: 54px; right: 18px; z-index: 19000;
     width: min(360px, calc(100vw - 36px)); padding: 17px 18px;
